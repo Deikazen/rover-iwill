@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
+import { usePathname } from "next/navigation";
 
 import AOS from "aos";
 import "aos/dist/aos.css";
@@ -13,14 +14,17 @@ export default function DefaultLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const pathname = usePathname();
+  const isDashboard = pathname?.startsWith("/dashboard");
+
   useEffect(() => {
     AOS.init({
       once: true,
       disable: "phone",
-      duration: 700,
+      duration: 500,
       easing: "ease-out-cubic",
     });
-  });
+  }, []);
 
   return (
     <>
@@ -28,7 +32,7 @@ export default function DefaultLayout({
 
       <main className="grow">{children}</main>
 
-      <Footer border={true} />
+      {!isDashboard && <Footer border={true} />}
     </>
   );
 }

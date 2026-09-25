@@ -2,9 +2,10 @@
 
 import { useState, useEffect, useRef } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import PageIllustration from "@/components/page-illustration";
 
-const RASPBERRY_PI_IP = "192.168.137.120"; // Ubah sesuai IP Pi Anda
+const RASPBERRY_PI_IP = "192.168.1.191"; // Ubah sesuai IP Pi Anda
 const VIDEO_STREAM_URL = `http://${RASPBERRY_PI_IP}:5000/video1`;
 const VIDEO_STREAM_URL2 = `http://${RASPBERRY_PI_IP}:5000/video2`;
 
@@ -551,6 +552,15 @@ export default function DashboardContent() {
 
             {/* Header Action Buttons */}
             <div className="flex items-center gap-2.5">
+              {/* Pro Telemetry (G29 Cockpit) Button */}
+              <Link
+                href="/telemetry"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-500 hover:bg-amber-400 hover:text-slate-950 dark:hover:bg-amber-400 dark:hover:text-slate-950 transition-all cursor-pointer shadow-xs"
+              >
+                <span>🎮</span>
+                <span className="font-mono">PRO TELEMETRY (G29)</span>
+              </Link>
+
               {/* Resync Button */}
               <button
                 type="button"
@@ -646,9 +656,6 @@ export default function DashboardContent() {
                   <span className="bg-black/60 backdrop-blur-xs text-white text-[10px] font-mono px-2 py-0.5 rounded border border-white/20">
                     CAM_01 [FRONT]
                   </span>
-                  <span className="bg-black/60 backdrop-blur-xs text-emerald-400 text-[10px] font-mono px-2 py-0.5 rounded border border-white/20">
-                    ● 1080P @ 30 FPS
-                  </span>
                 </div>
 
                 {/* Reticle Target Crosshair */}
@@ -671,7 +678,6 @@ export default function DashboardContent() {
               </div>
             </div>
           </div>
-
           {/* 2. SCAN LIDAR (2D) */}
           <div
             className={`flex flex-col overflow-hidden rounded-2xl border backdrop-blur-md transition-all ${cardBgClass}`}
@@ -756,7 +762,6 @@ export default function DashboardContent() {
               </div>
             </div>
           </div>
-
           {/* 3. KAMERA BELAKANG */}
           <div
             className={`flex flex-col overflow-hidden rounded-2xl border backdrop-blur-md transition-all ${cardBgClass}`}
@@ -789,9 +794,6 @@ export default function DashboardContent() {
                   <span className="bg-black/60 backdrop-blur-xs text-white text-[10px] font-mono px-2 py-0.5 rounded border border-white/20">
                     CAM_02 [REAR]
                   </span>
-                  <span className="bg-black/60 backdrop-blur-xs text-emerald-400 text-[10px] font-mono px-2 py-0.5 rounded border border-white/20">
-                    ● 1080P REVERSE
-                  </span>
                 </div>
 
                 {/* Trajectory Guide Lines */}
@@ -819,14 +821,7 @@ export default function DashboardContent() {
                   </svg>
                 </div>
 
-                <div className="flex justify-between items-end">
-                  <span className="bg-black/60 backdrop-blur-xs text-emerald-400 text-[10px] font-mono px-2 py-0.5 rounded border border-white/20">
-                    REAR PROXIMITY: CLEAR
-                  </span>
-                  <span className="bg-black/60 backdrop-blur-xs text-white/80 text-[10px] font-mono px-2 py-0.5 rounded border border-white/20">
-                    AUTO SENSOR
-                  </span>
-                </div>
+                <div className="flex justify-between items-end"></div>
               </div>
             </div>
           </div>
