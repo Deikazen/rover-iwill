@@ -469,6 +469,9 @@
             <div class="hint" style="margin-top: 40px;">
                 <span id="wheelLabel">STEERING ANGLE: 0°</span>
             </div>
+            <div id="axisDebug" style="margin-top:12px; font-size:0.6rem; color:#777; text-align:center; font-family:monospace; word-break:break-all;">
+                AXES: -
+            </div>
         </main>
 
         <!-- Right Side: Hardware Telemetry -->
@@ -540,6 +543,10 @@
         let lastSteerIndex = 50; // Center of 100 ticks
         let heartbeatInterval = null;
 
+        // Mapping axis G29. Lihat angka AXES di bawah roda saat menekan pedal,
+        // lalu sesuaikan nomor di sini kalau gas/brake/clutch tertukar.
+        const AXIS = { steer: 0, clutch: 1, gas: 2, brake: 5 };  // brake = axis 5 (hasil debug G29 kamu)
+
         // UI Elements
         const statusText = document.getElementById('status-text');
         const dot = document.getElementById('dot');
@@ -583,9 +590,10 @@
                 connectBtn.className = "active";
 
                 sendSpeed(speedSlider.value);
+                // Heartbeat tiap 250ms (failsafe ESP32 = 1500ms)
                 heartbeatInterval = setInterval(() => {
-                    sendCommand('h'); // Keep connection alive every 1s
-                }, 1000);
+                    sendRaw('h');
+                }, 250);
             };
 
             socket.onmessage = (event) => {
@@ -609,33 +617,55 @@
 
         connectBtn.onclick = () => {if (socket) socket.close(); else connect();};
 
+        // Kirim tanpa menyentuh lastCmd (heartbeat, pulse, speed)
+        function sendRaw(cmd) {
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                socket.send(cmd);
+            }
+        }
+
+        // Kirim + catat lastCmd (untuk dedupe perintah drive)
         function sendCommand(cmd) {
             if (socket && socket.readyState === WebSocket.OPEN) {
                 socket.send(cmd);
                 lastCmd = cmd;
-                // Visual power indication
             }
         }
 
         function sendSpeed(val) {
-            if (socket && socket.readyState === WebSocket.OPEN) {
-                socket.send('v' + val);
-            }
+            sendRaw('v' + val);
         }
 
         speedSlider.oninput = function () {
             speedValue.textContent = this.value;
             sendSpeed(this.value);
+            if (activeKeys.size > 0) sendKeyboard();
         };
 
         // --- Keyboard Logic ---
+        // Satu perintah gabungan: "F200a", "B150d", "xa" (steer saja), "F200", "X" (stop total)
+        function sendKeyboard() {
+            const spd = parseInt(speedSlider.value);
+            if (activeKeys.size === 0) {
+                sendCommand('X');
+                return;
+            }
+            const drive = activeKeys.has('w') ? 'F' + spd
+                : activeKeys.has('s') ? 'B' + spd
+                    : 'x';
+            const steer = activeKeys.has('a') ? 'a'
+                : activeKeys.has('d') ? 'd'
+                    : '';
+            sendCommand(drive + steer);
+        }
+
         window.onkeydown = (e) => {
             const k = e.key.toLowerCase();
             if (['w', 'a', 's', 'd'].includes(k) && !activeKeys.has(k)) {
                 activeKeys.add(k);
                 keys[k].classList.add('active');
-                sendCommand(k);
                 inputType.textContent = "KB";
+                sendKeyboard();
             }
         };
 
@@ -644,13 +674,7 @@
             if (activeKeys.has(k)) {
                 activeKeys.delete(k);
                 keys[k].classList.remove('active');
-                if (activeKeys.size === 0) {
-                    sendCommand('x');
-                } else {
-                    // Re-send the remaining active key so ESP stays in sync
-                    const remaining = Array.from(activeKeys);
-                    sendCommand(remaining[remaining.length - 1]);
-                }
+                sendKeyboard();
             }
         };
 
@@ -699,6 +723,12 @@
             if (gamepadIndex !== null) {
                 const gp = navigator.getGamepads()[gamepadIndex];
                 if (gp) {
+                    // Debug: semua axis + tombol yang sedang ditekan + perintah terakhir
+                    const pressed = gp.buttons.map((b, i) => b.pressed ? i : null).filter(v => v !== null);
+                    document.getElementById('axisDebug').textContent =
+                        'AXES ' + gp.axes.map((v, i) => i + ':' + v.toFixed(2)).join('  ') +
+                        ' | BTN [' + pressed.join(',') + '] | CMD ' + lastCmd;
+
                     // Mapping for Logitech G29 (Common mapping on Chrome/Linux)
                     // Axis 0: Steering
                     // Axis 1: Clutch (usually 1 or 4)
@@ -707,16 +737,14 @@
 
                     const isG29 = gp.id.toLowerCase().includes('g29');
 
-                    let steerAxis = gp.axes[0];
+                    let steerAxis = gp.axes[AXIS.steer];
                     let gasAxis, brakeAxis, clutchAxis;
 
                     if (isG29) {
                         // G29 standard mapping: Gas(2), Brake(3), Clutch(1)
-                        // Values range from -1 (idle) to 1 (pressed) OR 1 (idle) to -1 (pressed)
-                        // We normalize them to 0 (idle) to 1 (pressed)
-                        gasAxis = gp.axes[2];
-                        brakeAxis = gp.axes[3];
-                        clutchAxis = gp.axes[1];
+                        gasAxis = gp.axes[AXIS.gas];
+                        brakeAxis = gp.axes[AXIS.brake];
+                        clutchAxis = gp.axes[AXIS.clutch];
                     } else {
                         // Generic Fallback
                         gasAxis = gp.axes[1] || gp.axes[5] || 1;
@@ -729,7 +757,6 @@
 
                     // Normalize G29 Pedals
                     // G29 untouched physical state is 1.0, fully pressed is -1.0
-                    // BUT browsers often report exactly 0.0 when first connected until you touch them.
                     const normalizePedal = (val) => {
                         if (val === undefined || (!pedalsCalibrated && val === 0)) return 0;
 
@@ -765,11 +792,12 @@
                         const diff = currentSteerIndex - lastSteerIndex;
                         // Limit to 2 pulses per frame to avoid flooding
                         const pulses = Math.min(Math.abs(diff), 2);
-                        steeringPulseChar = diff > 0 ? 'L' : 'R';
+                        // FIX: axis naik = putar KANAN -> 'R' (sebelumnya 'L')
+                        steeringPulseChar = diff > 0 ? 'R' : 'L';
 
-                        // Send pulses immediately
+                        // Pulse dikirim raw supaya tidak menimpa lastCmd
                         for (let i = 0; i < pulses; i++) {
-                            sendCommand(steeringPulseChar);
+                            sendRaw(steeringPulseChar);
                         }
                         lastSteerIndex = currentSteerIndex;
                     }
@@ -793,13 +821,15 @@
                     let cmd = 'x';
                     let sendVal = 0;
 
-                    if (gasReal > 0.05) {
-                        cmd = 'F';
-                        sendVal = Math.round(gasReal * 255);
-                    }
-                    else if (brakeReal > 0.05) {
+                    // Dibulatkan per 5 supaya jitter pedal tidak membanjiri pesan
+                    // Pedal yang lebih dalam diinjak yang menang (gas tidak lagi otomatis prioritas)
+                    if (brakeReal > 0.05 && brakeReal > gasReal) {
                         cmd = 'B';
-                        sendVal = Math.round(brakeReal * 255);
+                        sendVal = Math.round(brakeReal * 255 / 5) * 5;
+                    }
+                    else if (gasReal > 0.05) {
+                        cmd = 'F';
+                        sendVal = Math.round(gasReal * 255 / 5) * 5;
                     }
 
                     // Dashboard UI sync: F = Gas (Maju/W), B = Brake (Mundur/S)
@@ -812,10 +842,10 @@
                     let steerSuffix = currentSteerState === 'x' ? '' : currentSteerState;
                     let currentFullCmd = (cmd === 'x' ? 'x' : cmd + sendVal) + steerSuffix;
 
-                    // If we just centered the wheel but aren't moving, send 'c' to stop steering motor
-                    if (cmd === 'x' && currentSteerState === 'x' && lastSteerState !== 'x') {
-                        currentFullCmd = 'c';
-                    }
+                    // Debug: persen gas/brake + perintah yang dihitung frame ini
+                    document.getElementById('axisDebug').textContent +=
+                        ' | G' + Math.round(gasReal * 100) + '% B' + Math.round(brakeReal * 100) +
+                        '% => ' + currentFullCmd + (activeKeys.size ? ' (KB AKTIF: ' + [...activeKeys].join('') + ')' : '');
 
                     if (currentFullCmd !== lastCmd && activeKeys.size === 0) {
                         sendCommand(currentFullCmd);
