@@ -3,7 +3,23 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import Link from "next/link";
 
-export default function ProTelemetry() {
+type ProTelemetryProps = {
+  /** Render as an inline cockpit panel (no full-screen chrome / ESP32 connect UI). */
+  embedded?: boolean;
+  /** Connection state supplied by the parent app (embedded mode only). */
+  connected?: boolean;
+  /** Live RPM supplied by the parent app (embedded mode only). */
+  liveRpm?: number;
+  /** Route commands through the parent app's connection instead of a direct ESP32 socket. */
+  onCommand?: (cmd: string) => void;
+};
+
+export default function ProTelemetry({
+  embedded = false,
+  connected = false,
+  liveRpm,
+  onCommand,
+}: ProTelemetryProps = {}) {
   const [ipAddress, setIpAddress] = useState<string>("192.168.1.132");
   const [isConnected, setIsConnected] = useState<boolean>(false);
   const [statusText, setStatusText] = useState<string>("DISCONNECTED");
@@ -30,9 +46,19 @@ export default function ProTelemetry() {
   const lastSteerStateRef = useRef<string>("x");
   const lastSteerIndexRef = useRef<number>(50); // Center of 100 ticks
   const animFrameIdRef = useRef<number | null>(null);
+  const onCommandRef = useRef<((cmd: string) => void) | undefined>(onCommand);
 
-  // Send raw command to WebSocket
+  useEffect(() => {
+    onCommandRef.current = onCommand;
+  }, [onCommand]);
+
+  // Send raw command to WebSocket (or to the parent app when embedded)
   const sendCommand = useCallback((cmd: string) => {
+    if (onCommandRef.current) {
+      onCommandRef.current(cmd);
+      lastCmdRef.current = cmd;
+      return;
+    }
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
       socketRef.current.send(cmd);
       lastCmdRef.current = cmd;
@@ -40,6 +66,10 @@ export default function ProTelemetry() {
   }, []);
 
   const sendSpeed = useCallback((val: number | string) => {
+    if (onCommandRef.current) {
+      onCommandRef.current("v" + val);
+      return;
+    }
     if (socketRef.current && socketRef.current.readyState === WebSocket.OPEN) {
       socketRef.current.send("v" + val);
     }
@@ -142,8 +172,10 @@ export default function ProTelemetry() {
     }
   }, []);
 
-  // Keyboard handlers
+  // Keyboard handlers (the dashboard already owns keyboard control when embedded)
   useEffect(() => {
+    if (embedded) return;
+
     const handleKeyDown = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
       if (["w", "a", "s", "d"].includes(k) && !activeKeysSetRef.current.has(k)) {
@@ -175,7 +207,7 @@ export default function ProTelemetry() {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [sendCommand]);
+  }, [sendCommand, embedded]);
 
   // Gamepad event listeners
   useEffect(() => {
@@ -366,42 +398,76 @@ export default function ProTelemetry() {
     }
   };
 
+  const isLive = embedded ? connected : isConnected;
+  const displayRpm =
+    embedded && liveRpm !== undefined ? String(liveRpm).padStart(4, "0") : rpm;
+  const displayStatus = embedded
+    ? connected
+      ? "CONNECTED • LIVE"
+      : "DISCONNECTED"
+    : statusText;
+
   return (
-    <div className="relative flex min-h-screen w-full items-center justify-center bg-[#050502] font-['Orbitron',sans-serif] text-[#f0f0e0] overflow-hidden select-none py-16 px-4">
+    <div
+      className={
+        embedded
+          ? "relative w-full font-['Orbitron',sans-serif] text-[#f0f0e0] select-none"
+          : "relative flex min-h-screen w-full items-center justify-center bg-[#050502] font-['Orbitron',sans-serif] text-[#f0f0e0] overflow-hidden select-none py-16 px-4"
+      }
+    >
       {/* Background radial glowing gradients */}
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(255,215,0,0.05)_0%,transparent_40%),radial-gradient(circle_at_80%_80%,rgba(255,215,0,0.05)_0%,transparent_40%)]" />
+      {!embedded && (
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_20%_20%,rgba(255,215,0,0.05)_0%,transparent_40%),radial-gradient(circle_at_80%_80%,rgba(255,215,0,0.05)_0%,transparent_40%)]" />
+      )}
 
       {/* Main Dashboard Container */}
-      <div className="relative z-10 grid w-full max-w-[1200px] grid-cols-1 md:grid-cols-3 gap-5 rounded-[2rem] border border-[rgba(255,215,0,0.15)] bg-[rgba(15,15,5,0.9)] p-6 shadow-[0_0_100px_rgba(0,0,0,1),0_0_30px_rgba(255,215,0,0.05)] backdrop-blur-[20px]">
+      <div className="relative z-10 mx-auto grid w-full max-w-[1200px] grid-cols-1 md:grid-cols-3 gap-5 rounded-[2rem] border border-[rgba(255,215,0,0.15)] bg-[rgba(15,15,5,0.9)] p-6 shadow-[0_0_100px_rgba(0,0,0,1),0_0_30px_rgba(255,215,0,0.05)] backdrop-blur-[20px]">
         {/* --- Header Section --- */}
         <header className="col-span-full flex flex-col sm:flex-row items-center justify-between border-b border-[rgba(255,215,0,0.1)] pb-4 gap-4">
           <div className="flex items-center gap-3">
-            <h1 className="m-0 bg-gradient-to-b from-white to-[#ffd700] bg-clip-text text-2xl sm:text-3xl font-black tracking-[8px] text-transparent">
-              R.O.V.E.R
-            </h1>
-            <span className="rounded bg-[rgba(255,215,0,0.1)] px-2 py-0.5 text-[10px] tracking-wider text-[#ffd700] border border-[rgba(255,215,0,0.2)]">
-              PRO TELEMETRY
-            </span>
+            {embedded ? (
+              <>
+                <span className="text-sm font-black tracking-[4px] text-[#ffd700]">
+                  PRO TELEMETRY
+                </span>
+                <span className="rounded bg-[rgba(255,215,0,0.1)] px-2 py-0.5 text-[10px] tracking-wider text-[#ffd700] border border-[rgba(255,215,0,0.2)]">
+                  G29 COCKPIT
+                </span>
+              </>
+            ) : (
+              <>
+                <h1 className="m-0 bg-gradient-to-b from-white to-[#ffd700] bg-clip-text text-2xl sm:text-3xl font-black tracking-[8px] text-transparent">
+                  R.O.V.E.R
+                </h1>
+                <span className="rounded bg-[rgba(255,215,0,0.1)] px-2 py-0.5 text-[10px] tracking-wider text-[#ffd700] border border-[rgba(255,215,0,0.2)]">
+                  PRO TELEMETRY
+                </span>
+              </>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <input
-              type="text"
-              value={ipAddress}
-              onChange={(e) => setIpAddress(e.target.value)}
-              placeholder="ENTER ESP32 IP..."
-              className="w-36 sm:w-44 rounded bg-[rgba(0,0,0,0.5)] border border-[rgba(255,215,0,0.2)] px-3 py-1.5 text-xs text-[#ffd700] font-['Orbitron'] tracking-wider outline-none focus:border-[#ffd700]"
-            />
-            <button
-              onClick={toggleConnect}
-              className={`rounded px-4 py-1.5 text-xs font-bold tracking-wider transition-all duration-300 cursor-pointer ${
-                isConnected
-                  ? "bg-[#ff1744] text-white hover:bg-red-700"
-                  : "bg-[#ffd700] text-black hover:bg-white hover:-translate-y-0.5"
-              }`}
-            >
-              {isConnected ? "TERMINATE" : "INITIALIZE"}
-            </button>
+            {!embedded && (
+              <>
+                <input
+                  type="text"
+                  value={ipAddress}
+                  onChange={(e) => setIpAddress(e.target.value)}
+                  placeholder="ENTER ESP32 IP..."
+                  className="w-36 sm:w-44 rounded bg-[rgba(0,0,0,0.5)] border border-[rgba(255,215,0,0.2)] px-3 py-1.5 text-xs text-[#ffd700] font-['Orbitron'] tracking-wider outline-none focus:border-[#ffd700]"
+                />
+                <button
+                  onClick={toggleConnect}
+                  className={`rounded px-4 py-1.5 text-xs font-bold tracking-wider transition-all duration-300 cursor-pointer ${
+                    isLive
+                      ? "bg-[#ff1744] text-white hover:bg-red-700"
+                      : "bg-[#ffd700] text-black hover:bg-white hover:-translate-y-0.5"
+                  }`}
+                >
+                  {isLive ? "TERMINATE" : "INITIALIZE"}
+                </button>
+              </>
+            )}
 
             <button
               onClick={handleResync}
@@ -410,12 +476,14 @@ export default function ProTelemetry() {
               RESYNC WHEEL
             </button>
 
-            <Link
-              href="/dashboard"
-              className="rounded border border-slate-700 bg-slate-900/60 px-3 py-1.5 text-[10px] font-bold text-slate-300 hover:text-white hover:border-slate-500 transition-all"
-            >
-              ← BACK TO DASHBOARD
-            </Link>
+            {!embedded && (
+              <Link
+                href="/dashboard"
+                className="rounded border border-slate-700 bg-slate-900/60 px-3 py-1.5 text-[10px] font-bold text-slate-300 hover:text-white hover:border-slate-500 transition-all"
+              >
+                ← BACK TO DASHBOARD
+              </Link>
+            )}
           </div>
         </header>
 
@@ -429,21 +497,21 @@ export default function ProTelemetry() {
             <div className="mt-3.5 flex items-center gap-2 text-sm font-semibold">
               <span
                 className={`inline-block h-2 w-2 rounded-full ${
-                  isConnected
+                  isLive
                     ? "bg-[#ffd700] shadow-[0_0_10px_#ffd700] animate-pulse"
                     : "bg-[#aaa]"
                 }`}
               />
               <span
                 className={
-                  isConnected
+                  isLive
                     ? "text-[#ffd700]"
-                    : statusText.includes("ERROR")
+                    : displayStatus.includes("ERROR")
                       ? "text-[#ff1744]"
                       : "text-slate-400"
                 }
               >
-                {statusText}
+                {displayStatus}
               </span>
             </div>
           </div>
@@ -490,18 +558,20 @@ export default function ProTelemetry() {
             </div>
           </div>
 
-          {/* Direct Link to Standalone Raw HTML */}
-          <div className="mt-auto pt-2 text-[10px] text-slate-500 font-mono">
-            <span>DIRECT STANDALONE: </span>
-            <a
-              href="/telemetry.html"
-              target="_blank"
-              rel="noreferrer"
-              className="text-[#ffd700] hover:underline"
-            >
-              /telemetry.html ↗
-            </a>
-          </div>
+          {/* Direct Link to Standalone Raw HTML (hidden when embedded) */}
+          {!embedded && (
+            <div className="mt-auto pt-2 text-[10px] text-slate-500 font-mono">
+              <span>DIRECT STANDALONE: </span>
+              <a
+                href="/telemetry.html"
+                target="_blank"
+                rel="noreferrer"
+                className="text-[#ffd700] hover:underline"
+              >
+                /telemetry.html ↗
+              </a>
+            </div>
+          )}
         </aside>
 
         {/* --- Center Section (The Wheel) --- */}
@@ -665,7 +735,7 @@ export default function ProTelemetry() {
             </div>
             <div className="mt-2.5 rounded-[10px] border border-[rgba(255,215,0,0.1)] bg-[rgba(0,0,0,0.5)] p-2.5 text-center">
               <p className="m-0 text-xl font-black text-[#ffd700] drop-shadow-[0_0_10px_rgba(255,215,0,0.4)]">
-                {rpm}
+                {displayRpm}
               </p>
               <p className="m-0 text-[0.6rem] uppercase text-[#666]">EST. RPM</p>
             </div>

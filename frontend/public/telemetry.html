@@ -5,6 +5,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>ROVER • PRO TELEMETRY</title>
+    <!--
+      Standalone cockpit. The same cockpit is embedded natively inside /dashboard
+      (components/pro-telemetry.tsx) so it can share the backend WebSocket.
+    -->
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Inter:wght@300;400;600;800&display=swap');
 
@@ -397,6 +401,9 @@
                 <button id="resyncBtn"
                     style="background: rgba(255,215,0,0.1); border: 1px solid var(--primary); color: var(--primary); font-size: 0.6rem; padding: 5px 10px; margin-left: 10px;">RESYNC
                     WHEEL</button>
+                <a href="/dashboard"
+                    style="text-decoration: none; border: 1px solid #334155; background: rgba(15,23,42,0.6); color: #cbd5e1; font-family: 'Orbitron', sans-serif; font-size: 0.6rem; padding: 5px 10px; border-radius: 5px; margin-left: 10px;">←
+                    DASHBOARD</a>
             </div>
         </header>
 

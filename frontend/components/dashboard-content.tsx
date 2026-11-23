@@ -1,8 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import Image from "next/image";
-import Link from "next/link";
+import { useState, useEffect, useRef, useCallback } from "react";
 import PageIllustration from "@/components/page-illustration";
 
 const RASPBERRY_PI_IP = "10.42.0.1"; // Ubah sesuai IP Pi Anda
@@ -17,7 +15,6 @@ export default function DashboardContent() {
   const [remLevel, setRemLevel] = useState<number>(0);
   const [koplingLevel, setKoplingLevel] = useState<number>(0);
   const [steeringAngle, setSteeringAngle] = useState<number>(-8);
-  const [speed, setSpeed] = useState<number>(12.4);
   const [ping, setPing] = useState<number>(23);
   const [fps, setFps] = useState<number>(30);
   const [batteryVoltage, setBatteryVoltage] = useState<number>(24.2);
@@ -38,7 +35,18 @@ export default function DashboardContent() {
   const [keyboardEnabled, setKeyboardEnabled] = useState<boolean>(true);
   const [activeKey, setActiveKey] = useState<string | null>(null);
   const [showConfig, setShowConfig] = useState<boolean>(false);
+  const [gamepadDetected, setGamepadDetected] = useState<boolean>(false);
+  const [hardwareId, setHardwareId] = useState<string>("WAITING FOR INPUT...");
+  const [g29Gas, setG29Gas] = useState<number>(0);
+  const [g29Brake, setG29Brake] = useState<number>(0);
+  const [g29Clutch, setG29Clutch] = useState<number>(0);
   const wsRef = useRef<WebSocket | null>(null);
+  const gamepadIndexRef = useRef<number | null>(null);
+  const lastSteerIndexRef = useRef<number>(50);
+  const lastSteerStateRef = useRef<string>("x");
+  const lastGamepadCmdRef = useRef<string>("x");
+  const gamepadAnimRef = useRef<number | null>(null);
+  const keyboardKeysRef = useRef<Set<string>>(new Set());
 
   // Interactive Modals & Toasts
   const [isResynced, setIsResynced] = useState(false);
@@ -180,6 +188,12 @@ export default function DashboardContent() {
     }
   };
 
+  // Stable reference so the G29 animation loop never goes stale
+  const sendCommandRef = useRef(sendRoverCommand);
+  useEffect(() => {
+    sendCommandRef.current = sendRoverCommand;
+  }, [sendRoverCommand]);
+
   // Connect to ESP32 via Backend
   const handleConnectEsp32 = async () => {
     setIsEspConnecting(true);
@@ -275,7 +289,10 @@ export default function DashboardContent() {
 
   // Keyboard Drive Controller Hook
   useEffect(() => {
-    if (!keyboardEnabled) return;
+    if (!keyboardEnabled) {
+      keyboardKeysRef.current.clear();
+      return;
+    }
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
@@ -287,6 +304,20 @@ export default function DashboardContent() {
 
       const key = e.key.toLowerCase();
       if (e.repeat) return;
+
+      const driveKey =
+        key === "arrowup"
+          ? "w"
+          : key === "arrowdown"
+            ? "s"
+            : key === "arrowleft"
+              ? "a"
+              : key === "arrowright"
+                ? "d"
+                : key;
+      if (["w", "a", "s", "d"].includes(driveKey)) {
+        keyboardKeysRef.current.add(driveKey);
+      }
 
       switch (key) {
         case "w":
@@ -341,7 +372,21 @@ export default function DashboardContent() {
       }
     };
 
-    const handleKeyUp = () => {
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      const driveKey =
+        key === "arrowup"
+          ? "w"
+          : key === "arrowdown"
+            ? "s"
+            : key === "arrowleft"
+              ? "a"
+              : key === "arrowright"
+                ? "d"
+                : key;
+      if (["w", "a", "s", "d"].includes(driveKey)) {
+        keyboardKeysRef.current.delete(driveKey);
+      }
       setActiveKey(null);
     };
 
@@ -353,6 +398,146 @@ export default function DashboardContent() {
       window.removeEventListener("keyup", handleKeyUp);
     };
   }, [keyboardEnabled, backendUrl]);
+
+  // Locate a Logitech G29 (or any Logitech wheel) exposed through the Gamepad API
+  const findGamepad = useCallback(() => {
+    if (typeof navigator === "undefined" || !navigator.getGamepads) return;
+    const gamepads = navigator.getGamepads();
+    gamepadIndexRef.current = null;
+
+    for (let i = 0; i < gamepads.length; i++) {
+      const gp = gamepads[i];
+      if (
+        gp &&
+        (gp.id.toLowerCase().includes("logitech") ||
+          gp.id.toLowerCase().includes("g29"))
+      ) {
+        gamepadIndexRef.current = i;
+        setGamepadDetected(true);
+        setHardwareId(gp.id.toUpperCase());
+        return;
+      }
+    }
+
+    setGamepadDetected(false);
+    setHardwareId("NOT FOUND (TEKAN TOMBOL DI G29)");
+  }, []);
+
+  useEffect(() => {
+    const onConnect = () => findGamepad();
+
+    const onDisconnect = (e: GamepadEvent) => {
+      if (gamepadIndexRef.current === e.gamepad.index) {
+        gamepadIndexRef.current = null;
+        setGamepadDetected(false);
+        setHardwareId("DISCONNECTED");
+      }
+    };
+
+    window.addEventListener("gamepadconnected", onConnect);
+    window.addEventListener("gamepaddisconnected", onDisconnect);
+    findGamepad();
+
+    return () => {
+      window.removeEventListener("gamepadconnected", onConnect);
+      window.removeEventListener("gamepaddisconnected", onDisconnect);
+    };
+  }, [findGamepad]);
+
+  // Live G29 telemetry + drive command loop
+  useEffect(() => {
+    const normalizePedal = (val: number | undefined, calibrated: boolean) => {
+      if (val === undefined || (!calibrated && val === 0)) return 0;
+      return Math.max(0, Math.min(1, (val - 1) / -2));
+    };
+
+    const updateGamepad = () => {
+      const idx = gamepadIndexRef.current;
+      if (
+        idx !== null &&
+        typeof navigator !== "undefined" &&
+        navigator.getGamepads
+      ) {
+        const gp = navigator.getGamepads()[idx];
+        if (gp) {
+          const isG29 = gp.id.toLowerCase().includes("g29");
+          const steerAxis = gp.axes[0] ?? 0;
+          const gasAxis = isG29 ? (gp.axes[2] ?? 1) : (gp.axes[1] ?? gp.axes[5] ?? 1);
+          const brakeAxis = isG29 ? (gp.axes[3] ?? 1) : (gp.axes[2] ?? 1);
+          const clutchAxis = isG29 ? (gp.axes[1] ?? 1) : (gp.axes[4] ?? 1);
+          const calibrated = gasAxis !== 0 && brakeAxis !== 0;
+          const gasReal = normalizePedal(gasAxis, calibrated);
+          const brakeReal = normalizePedal(brakeAxis, calibrated);
+          const clutchReal = normalizePedal(clutchAxis, calibrated);
+
+          // Live pedal + wheel visuals
+          setG29Gas(Math.round(gasReal * 100));
+          setG29Brake(Math.round(brakeReal * 100));
+          setG29Clutch(Math.round(clutchReal * 100));
+          setSteeringAngle(Math.round(steerAxis * 90));
+
+          // Incremental steering trim pulses
+          const currentSteerIndex = Math.round((steerAxis + 1) * 50);
+          if (currentSteerIndex !== lastSteerIndexRef.current) {
+            const diff = currentSteerIndex - lastSteerIndexRef.current;
+            const pulses = Math.min(Math.abs(diff), 2);
+            const pulse = diff > 0 ? "R" : "L";
+            for (let i = 0; i < pulses; i++) {
+              if (isEspConnected && keyboardKeysRef.current.size === 0) {
+                sendCommandRef.current(pulse, "G29 STEER");
+              }
+            }
+            lastSteerIndexRef.current = currentSteerIndex;
+          }
+
+          // Sharp turn past half-lock
+          let steerState = "x";
+          if (steerAxis < -0.5) steerState = "a";
+          else if (steerAxis > 0.5) steerState = "d";
+          if (steerState !== lastSteerStateRef.current) {
+            if (isEspConnected && keyboardKeysRef.current.size === 0) {
+              sendCommandRef.current(
+                steerState === "x" ? "c" : steerState,
+                "G29 STEER",
+              );
+            }
+            lastSteerStateRef.current = steerState;
+          }
+
+          // Pedals: gas = F, brake = B (backend caps PWM at 150)
+          let cmd = "x";
+          let speed = 0;
+          if (brakeReal > 0.05 && brakeReal > gasReal) {
+            cmd = "B";
+            speed = Math.round((brakeReal * 150) / 5) * 5;
+          } else if (gasReal > 0.05) {
+            cmd = "F";
+            speed = Math.round((gasReal * 150) / 5) * 5;
+          }
+          const fullCmd =
+            (cmd === "x" ? "x" : cmd + speed) +
+            (steerState === "x" ? "" : steerState);
+
+          if (
+            isEspConnected &&
+            keyboardKeysRef.current.size === 0 &&
+            fullCmd !== lastGamepadCmdRef.current
+          ) {
+            sendCommandRef.current(fullCmd, "G29");
+            lastGamepadCmdRef.current = fullCmd;
+            lastSteerStateRef.current = steerState;
+          }
+        }
+      }
+      gamepadAnimRef.current = requestAnimationFrame(updateGamepad);
+    };
+
+    gamepadAnimRef.current = requestAnimationFrame(updateGamepad);
+
+    return () => {
+      if (gamepadAnimRef.current) cancelAnimationFrame(gamepadAnimRef.current);
+    };
+  }, [isEspConnected]);
 
   // Live real-time clock & telemetry simulation effect
   useEffect(() => {
@@ -368,18 +553,11 @@ export default function DashboardContent() {
       if (!isTerminated) {
         setPing(20 + Math.floor(Math.random() * 7));
         setFps(29 + Math.floor(Math.random() * 3));
-        setSpeed((prev) =>
-          parseFloat(
-            (12 + (gasLevel / 100) * 8 + (Math.random() * 0.4 - 0.2)).toFixed(
-              1,
-            ),
-          ),
-        );
       }
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [isTerminated, gasLevel]);
+  }, [isTerminated]);
 
   // Resync trigger action
   const handleResync = () => {
@@ -415,7 +593,6 @@ export default function DashboardContent() {
   // Pedal change
   const handleGasChange = (val: number) => {
     setGasLevel(val);
-    setSpeed(parseFloat((val * 0.22).toFixed(1)));
     const btsSpeed = Math.round((val / 100) * 150);
     setEspSpeedBts(btsSpeed);
     sendRoverCommand(`v${btsSpeed}`, `KECEPATAN ${btsSpeed} PWM`);
@@ -478,6 +655,12 @@ export default function DashboardContent() {
     ? "bg-slate-950/80 border-slate-800/80"
     : "bg-gray-50/80 border-gray-200/60";
 
+  // Merged cockpit displays: live G29 pedals take over when the wheel is detected
+  const pedalGas = gamepadDetected ? g29Gas : gasLevel;
+  const pedalBrake = remLevel > 0 ? remLevel : g29Brake;
+  const pedalClutch = gamepadDetected ? g29Clutch : koplingLevel;
+  const activeInputLabel = gamepadDetected ? "G29" : "KB";
+
   return (
     <section
       className={`relative min-h-screen overflow-hidden pt-24 pb-16 transition-colors duration-300 md:pt-28 md:pb-24 ${isDark ? "bg-slate-950 text-slate-100" : "bg-gray-50 text-gray-900"}`}
@@ -525,7 +708,7 @@ export default function DashboardContent() {
             <div className="flex flex-wrap items-center gap-3 sm:gap-6 text-xs font-mono">
               <div className="flex items-center gap-2 rounded-xl border border-gray-200 dark:border-slate-800 bg-white/50 dark:bg-slate-900/50 px-3 py-1.5 shadow-2xs">
                 <span className={textSubClass}>IP ESP32</span>
-                <span className="font-bold text-blue-600 dark:text-blue-400 font-mono">
+                <span className="font-bold text-amber-600 dark:text-amber-400 font-mono">
                   {esp32Ip}
                 </span>
               </div>
@@ -552,15 +735,6 @@ export default function DashboardContent() {
 
             {/* Header Action Buttons */}
             <div className="flex items-center gap-2.5">
-              {/* Pro Telemetry (G29 Cockpit) Button */}
-              <Link
-                href="/telemetry"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-500 hover:bg-amber-400 hover:text-slate-950 dark:hover:bg-amber-400 dark:hover:text-slate-950 transition-all cursor-pointer shadow-xs"
-              >
-                <span>🎮</span>
-                <span className="font-mono">PRO TELEMETRY (G29)</span>
-              </Link>
-
               {/* Resync Button */}
               <button
                 type="button"
@@ -611,7 +785,7 @@ export default function DashboardContent() {
 
         {/* Resync Toast Notification */}
         {isResynced && (
-          <div className="mb-6 rounded-xl bg-blue-500/10 border border-blue-500/30 p-3 text-xs text-blue-600 dark:text-blue-400 flex items-center justify-between animate-fade-in font-mono">
+          <div className="mb-6 rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-600 dark:text-amber-400 flex items-center justify-between animate-fade-in font-mono">
             <span>
               ⚡ Telemetry channel resynchronized with rover unit (0 dropouts
               detected).
@@ -828,26 +1002,39 @@ export default function DashboardContent() {
         </div>
 
         {/* ========================================================================= */}
-        {/* ROW 2: KONTROL KENDALI | TELEMETRI | NAVIGASI GPS */}
+        {/* ROW 2: KONTROL KENDALI */}
         {/* ========================================================================= */}
-        <div className="mb-6 grid gap-5 md:grid-cols-3">
-          {/* 1. KONTROL KENDALI */}
+        <div className="mb-6 grid gap-5">
+          {/* MERGED: KONTROL KENDALI + G29 COCKPIT */}
           <div
-            className={`flex flex-col justify-between rounded-2xl border p-5 backdrop-blur-md transition-all ${cardBgClass}`}
+            id="kontrol-kendali"
+            className={`scroll-mt-28 flex flex-col justify-between rounded-2xl border p-5 backdrop-blur-md transition-all ${cardBgClass}`}
           >
             <div>
               {/* Header Title and Connection Indicator */}
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center gap-2">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-xs font-bold uppercase tracking-wider font-mono">
                     KONTROL KENDALI
                   </h2>
                   <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/30">
                     ESP32
                   </span>
+                  <span
+                    className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${
+                      gamepadDetected
+                        ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
+                        : "bg-slate-500/10 text-slate-400 border-slate-500/30"
+                    }`}
+                  >
+                    {gamepadDetected ? "🎮 G29 COCKPIT" : "⌨️ KEYBOARD"}
+                  </span>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[9px] font-mono font-bold text-emerald-500">
+                    FAILSAFE ACTV
+                  </span>
                   <span
                     className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-mono font-bold border ${
                       isEspConnected
@@ -877,7 +1064,7 @@ export default function DashboardContent() {
                     type="button"
                     onClick={() => setShowConfig(!showConfig)}
                     title="Pengaturan IP ESP32 & Backend"
-                    className="p-1 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-yellow-400 hover:text-slate-950 transition-colors text-xs cursor-pointer"
+                    className="p-1 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-amber-400 hover:text-slate-950 transition-colors text-xs cursor-pointer"
                   >
                     ⚙️
                   </button>
@@ -951,7 +1138,7 @@ export default function DashboardContent() {
 
               {/* Status Telemetry Strip */}
               <div
-                className={`mb-3 grid grid-cols-3 gap-2 rounded-xl border p-2 text-center font-mono ${innerCardClass}`}
+                className={`mb-3 grid grid-cols-2 gap-2 rounded-xl border p-2 text-center font-mono sm:grid-cols-4 ${innerCardClass}`}
               >
                 <div>
                   <span className="block text-[9px] text-slate-400 uppercase">
@@ -959,13 +1146,13 @@ export default function DashboardContent() {
                   </span>
                   <span
                     className={`text-[11px] font-black ${
-                      espAction === "MAJU"
+                      espAction.startsWith("MAJU")
                         ? "text-emerald-400"
-                        : espAction === "MUNDUR"
+                        : espAction.startsWith("MUNDUR")
                           ? "text-amber-400"
                           : espAction.includes("KIRI") ||
                               espAction.includes("KANAN")
-                            ? "text-blue-400"
+                            ? "text-amber-400"
                             : "text-red-400"
                     }`}
                   >
@@ -987,35 +1174,61 @@ export default function DashboardContent() {
                   <span className="block text-[9px] text-slate-400 uppercase">
                     RPM LIVE
                   </span>
-                  <span className="text-[11px] font-black text-cyan-400">
+                  <span className="text-[11px] font-black text-amber-400">
                     {espRpm}{" "}
                     <span className="text-[8px] font-normal text-slate-400">
                       RPM
                     </span>
                   </span>
                 </div>
+                <div>
+                  <span className="block text-[9px] text-slate-400 uppercase">
+                    INPUT
+                  </span>
+                  <span
+                    className={`text-[11px] font-black ${
+                      gamepadDetected ? "text-emerald-400" : "text-amber-400"
+                    }`}
+                  >
+                    {activeInputLabel}
+                  </span>
+                </div>
               </div>
 
               {/* D-PAD / DIRECTIONAL DRIVE CONTROLLER */}
               <div className={`mb-3 rounded-xl border p-3 ${innerCardClass}`}>
-                <div className="flex justify-between items-center mb-2">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                   <span
                     className={`text-[10px] font-bold uppercase font-mono ${textSubClass}`}
                   >
                     KEMUDI GERAK & ARAH
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => setKeyboardEnabled(!keyboardEnabled)}
-                    className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded cursor-pointer transition-all ${
-                      keyboardEnabled
-                        ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                        : "bg-gray-200 dark:bg-slate-800 text-slate-500"
-                    }`}
-                    title="Aktifkan kontrol keyboard: W, A, S, D, Q, E, C, X, Spasi"
-                  >
-                    ⌨️ KEYBOARD: {keyboardEnabled ? "AKTIF" : "NONAKTIF"}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={findGamepad}
+                      className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded cursor-pointer transition-all border ${
+                        gamepadDetected
+                          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                          : "bg-gray-200 dark:bg-slate-800 text-slate-400 border-transparent hover:text-amber-400"
+                      }`}
+                      title="Deteksi ulang Logitech G29 via Gamepad API"
+                    >
+                      🎮 SYNC G29
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setKeyboardEnabled(!keyboardEnabled)}
+                      className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded cursor-pointer transition-all ${
+                        keyboardEnabled
+                          ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
+                          : "bg-gray-200 dark:bg-slate-800 text-slate-500"
+                      }`}
+                      title="Aktifkan kontrol keyboard: W, A, S, D, Q, E, C, X, Spasi"
+                    >
+                      ⌨️ KEYBOARD: {keyboardEnabled ? "AKTIF" : "NONAKTIF"}
+                    </button>
+                  </div>
                 </div>
 
                 {/* D-Pad Buttons */}
@@ -1025,7 +1238,7 @@ export default function DashboardContent() {
                     type="button"
                     onClick={() => sendRoverCommand("w", "MAJU")}
                     className={`w-28 py-2 rounded-xl font-mono text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer shadow-xs ${
-                      activeKey === "W" || espAction === "MAJU"
+                      activeKey === "W" || espAction.startsWith("MAJU")
                         ? "bg-emerald-500 text-slate-950 scale-95 shadow-emerald-500/30"
                         : "bg-emerald-600/20 hover:bg-emerald-500/40 text-emerald-400 border border-emerald-500/30"
                     }`}
@@ -1047,8 +1260,8 @@ export default function DashboardContent() {
                       }}
                       className={`w-20 py-2 rounded-xl font-mono text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer shadow-xs ${
                         activeKey === "A" || espAction.includes("KIRI")
-                          ? "bg-blue-500 text-slate-950 scale-95"
-                          : "bg-blue-600/20 hover:bg-blue-500/40 text-blue-400 border border-blue-500/30"
+                          ? "bg-amber-500 text-slate-950 scale-95"
+                          : "bg-amber-600/20 hover:bg-amber-500/40 text-amber-400 border border-amber-500/30"
                       }`}
                     >
                       ◀ KIRI{" "}
@@ -1082,8 +1295,8 @@ export default function DashboardContent() {
                       }}
                       className={`w-20 py-2 rounded-xl font-mono text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer shadow-xs ${
                         activeKey === "D" || espAction.includes("KANAN")
-                          ? "bg-blue-500 text-slate-950 scale-95"
-                          : "bg-blue-600/20 hover:bg-blue-500/40 text-blue-400 border border-blue-500/30"
+                          ? "bg-amber-500 text-slate-950 scale-95"
+                          : "bg-amber-600/20 hover:bg-amber-500/40 text-amber-400 border border-amber-500/30"
                       }`}
                     >
                       KANAN ▶{" "}
@@ -1098,7 +1311,7 @@ export default function DashboardContent() {
                     type="button"
                     onClick={() => sendRoverCommand("s", "MUNDUR")}
                     className={`w-28 py-2 rounded-xl font-mono text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer shadow-xs ${
-                      activeKey === "S" || espAction === "MUNDUR"
+                      activeKey === "S" || espAction.startsWith("MUNDUR")
                         ? "bg-amber-500 text-slate-950 scale-95 shadow-amber-500/30"
                         : "bg-amber-600/20 hover:bg-amber-500/40 text-amber-400 border border-amber-500/30"
                     }`}
@@ -1117,8 +1330,8 @@ export default function DashboardContent() {
                         sendRoverCommand("L", "PULSE KIRI");
                         handleSteer(-5);
                       }}
-                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-blue-500/20 text-blue-300 font-semibold transition-all cursor-pointer ${
-                        activeKey === "Q" ? "bg-blue-500 text-slate-950" : ""
+                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-amber-500/20 text-amber-300 font-semibold transition-all cursor-pointer ${
+                        activeKey === "Q" ? "bg-amber-500 text-slate-950" : ""
                       }`}
                       title="Pulse belok kiri 85ms burst (L)"
                     >
@@ -1127,8 +1340,8 @@ export default function DashboardContent() {
                     <button
                       type="button"
                       onClick={handleSteerResetWithCommand}
-                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-yellow-400/20 text-yellow-300 font-semibold transition-all cursor-pointer ${
-                        activeKey === "C" ? "bg-yellow-400 text-slate-950" : ""
+                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-amber-400/20 text-amber-300 font-semibold transition-all cursor-pointer ${
+                        activeKey === "C" ? "bg-amber-400 text-slate-950" : ""
                       }`}
                       title="Kemudi lurus ke tengah (c)"
                     >
@@ -1140,13 +1353,29 @@ export default function DashboardContent() {
                         sendRoverCommand("R", "PULSE KANAN");
                         handleSteer(5);
                       }}
-                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-blue-500/20 text-blue-300 font-semibold transition-all cursor-pointer ${
-                        activeKey === "E" ? "bg-blue-500 text-slate-950" : ""
+                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-amber-500/20 text-amber-300 font-semibold transition-all cursor-pointer ${
+                        activeKey === "E" ? "bg-amber-500 text-slate-950" : ""
                       }`}
                       title="Pulse belok kanan 85ms burst (R)"
                     >
                       PULSE R (E) ↷
                     </button>
+                  </div>
+                  {/* G29 hardware status */}
+                  <div className="mt-2 flex w-full items-center justify-between gap-2 rounded-lg border border-dashed border-slate-700/60 px-2 py-1 text-[9px] font-mono text-slate-400">
+                    <span
+                      className="min-w-0 flex-1 truncate"
+                      title={hardwareId}
+                    >
+                      {hardwareId}
+                    </span>
+                    <span
+                      className={`shrink-0 font-bold ${
+                        gamepadDetected ? "text-emerald-400" : "text-amber-400"
+                      }`}
+                    >
+                      {gamepadDetected ? "● G29 LIVE" : "○ G29 STANDBY"}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -1155,26 +1384,37 @@ export default function DashboardContent() {
               <div className="grid grid-cols-2 gap-3 mb-3">
                 {/* Pedal Section */}
                 <div className={`rounded-xl border p-3 ${innerCardClass}`}>
-                  <span
-                    className={`block text-[10px] font-bold uppercase font-mono mb-2 text-center ${textSubClass}`}
-                  >
-                    PEDAL & GAS BTS
-                  </span>
+                  <div className="mb-2 flex items-center justify-between">
+                    <span
+                      className={`text-[10px] font-bold uppercase font-mono ${textSubClass}`}
+                    >
+                      PEDAL TELEMETRY
+                    </span>
+                    <span
+                      className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                        gamepadDetected
+                          ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                          : "text-slate-400 border-slate-600/30 bg-slate-500/10"
+                      }`}
+                    >
+                      {gamepadDetected ? "G29 LIVE" : "MANUAL"}
+                    </span>
+                  </div>
 
                   <div className="flex justify-around items-end h-28">
                     {/* Kopling */}
                     <div className="flex flex-col items-center gap-1">
                       <div className="relative w-4 rounded-full bg-gray-200 dark:bg-slate-800 h-20 overflow-hidden">
                         <div
-                          className="absolute bottom-0 w-full bg-blue-500 transition-all duration-300 rounded-full"
-                          style={{ height: `${koplingLevel}%` }}
+                          className="absolute bottom-0 w-full bg-amber-500 transition-all duration-300 rounded-full"
+                          style={{ height: `${pedalClutch}%` }}
                         ></div>
                       </div>
                       <span className="text-[9px] font-mono font-semibold">
                         KOPLING
                       </span>
-                      <span className="text-[9px] font-mono font-bold text-blue-500">
-                        {koplingLevel}%
+                      <span className="text-[9px] font-mono font-bold text-amber-500">
+                        {pedalClutch}%
                       </span>
                     </div>
 
@@ -1188,14 +1428,14 @@ export default function DashboardContent() {
                       <div className="relative w-4 rounded-full bg-gray-200 dark:bg-slate-800 h-20 overflow-hidden">
                         <div
                           className="absolute bottom-0 w-full bg-red-500 transition-all duration-300 rounded-full"
-                          style={{ height: `${remLevel}%` }}
+                          style={{ height: `${pedalBrake}%` }}
                         ></div>
                       </div>
                       <span className="text-[9px] font-mono font-semibold text-red-400">
                         REM
                       </span>
                       <span className="text-[9px] font-mono font-bold text-red-500">
-                        {remLevel}%
+                        {pedalBrake}%
                       </span>
                     </button>
 
@@ -1203,21 +1443,27 @@ export default function DashboardContent() {
                     <div className="flex flex-col items-center gap-1">
                       <div className="relative w-4 rounded-full bg-gray-200 dark:bg-slate-800 h-20 overflow-hidden">
                         <div
-                          className="absolute bottom-0 w-full bg-yellow-400 transition-all duration-300 rounded-full"
-                          style={{ height: `${gasLevel}%` }}
+                          className="absolute bottom-0 w-full bg-amber-400 transition-all duration-300 rounded-full"
+                          style={{ height: `${pedalGas}%` }}
                         ></div>
                       </div>
                       <span className="text-[9px] font-mono font-semibold">
                         GAS
                       </span>
                       <span className="text-[9px] font-mono font-bold text-amber-500">
-                        {gasLevel}%
+                        {pedalGas}%
                       </span>
                     </div>
                   </div>
 
-                  {/* Interactive Gas Slider mapped to PWM 0-150 */}
+                  {/* Master PWM / manual gas slider mapped to 0-150 */}
                   <div className="mt-2">
+                    <div className="mb-0.5 flex justify-between text-[9px] font-mono text-slate-400">
+                      <span>MASTER PWM / GAS</span>
+                      <span className="font-bold text-amber-400">
+                        {Math.round(gasLevel * 1.5)} PWM
+                      </span>
+                    </div>
                     <input
                       type="range"
                       min="0"
@@ -1226,9 +1472,13 @@ export default function DashboardContent() {
                       onChange={(e) => handleGasChange(Number(e.target.value))}
                       className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-200 dark:bg-slate-700 rounded-lg"
                     />
-                    <div className="flex justify-between text-[8px] font-mono text-slate-400 mt-0.5">
-                      <span>0% (0 PWM)</span>
-                      <span>100% (150 PWM)</span>
+                    <div className="mt-0.5 flex justify-between text-[8px] font-mono text-slate-400">
+                      <span>0 PWM</span>
+                      <span>
+                        {gamepadDetected
+                          ? "G29 pedal fisik aktif"
+                          : "150 PWM max"}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -1237,13 +1487,24 @@ export default function DashboardContent() {
                 <div
                   className={`flex flex-col items-center justify-between rounded-xl border p-3 ${innerCardClass}`}
                 >
-                  <span
-                    className={`block text-[10px] font-bold uppercase font-mono text-center ${textSubClass}`}
-                  >
-                    SETIR KEMUDI
-                  </span>
+                  <div className="flex w-full items-center justify-between">
+                    <span
+                      className={`text-[10px] font-bold uppercase font-mono ${textSubClass}`}
+                    >
+                      SETIR KEMUDI
+                    </span>
+                    <span
+                      className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                        gamepadDetected
+                          ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
+                          : "text-slate-400 border-slate-600/30 bg-slate-500/10"
+                      }`}
+                    >
+                      {gamepadDetected ? "G29" : "TRIM"}
+                    </span>
+                  </div>
 
-                  <div className="relative my-2 flex h-20 w-20 items-center justify-center rounded-full border-2 border-amber-500/40 bg-slate-950 shadow-inner">
+                  <div className="relative my-2 flex h-24 w-24 items-center justify-center rounded-full border-2 border-amber-500/40 bg-slate-950 shadow-inner">
                     {/* Rotating Indicator Needle */}
                     <div
                       className="absolute h-full w-full flex items-center justify-center transition-transform duration-300"
@@ -1261,7 +1522,7 @@ export default function DashboardContent() {
                     <button
                       type="button"
                       onClick={() => handleSteerWithCommand(-5)}
-                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-gray-700 dark:text-slate-300 hover:bg-yellow-400 hover:text-slate-950 transition-colors cursor-pointer"
+                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-gray-700 dark:text-slate-300 hover:bg-amber-400 hover:text-slate-950 transition-colors cursor-pointer"
                       title="Belok kiri 5°"
                     >
                       ◀
@@ -1269,7 +1530,7 @@ export default function DashboardContent() {
                     <button
                       type="button"
                       onClick={handleSteerResetWithCommand}
-                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-gray-700 dark:text-slate-300 hover:bg-yellow-400 hover:text-slate-950 transition-colors cursor-pointer"
+                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-gray-700 dark:text-slate-300 hover:bg-amber-400 hover:text-slate-950 transition-colors cursor-pointer"
                       title="Kembalikan lurus ke tengah"
                     >
                       RESET
@@ -1277,7 +1538,7 @@ export default function DashboardContent() {
                     <button
                       type="button"
                       onClick={() => handleSteerWithCommand(5)}
-                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-gray-700 dark:text-slate-300 hover:bg-yellow-400 hover:text-slate-950 transition-colors cursor-pointer"
+                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-gray-700 dark:text-slate-300 hover:bg-amber-400 hover:text-slate-950 transition-colors cursor-pointer"
                       title="Belok kanan 5°"
                     >
                       ▶
@@ -1305,8 +1566,8 @@ export default function DashboardContent() {
                       onClick={() => setDriveMode("2WD")}
                       className={`flex-1 rounded-lg py-1 text-[10px] font-mono font-bold transition-all cursor-pointer ${
                         driveMode === "2WD"
-                          ? "bg-yellow-400 text-slate-950 shadow-xs"
-                          : "bg-gray-200 dark:bg-slate-800 text-gray-700 dark:text-slate-300 hover:bg-yellow-400/20 hover:text-yellow-600"
+                          ? "bg-amber-400 text-slate-950 shadow-xs"
+                          : "bg-gray-200 dark:bg-slate-800 text-gray-700 dark:text-slate-300 hover:bg-amber-400/20 hover:text-amber-600"
                       }`}
                     >
                       2WD (RWD)
@@ -1316,8 +1577,8 @@ export default function DashboardContent() {
                       onClick={() => setDriveMode("4WD")}
                       className={`flex-1 rounded-lg py-1 text-[10px] font-mono font-bold transition-all cursor-pointer ${
                         driveMode === "4WD"
-                          ? "bg-yellow-400 text-slate-950 shadow-xs"
-                          : "bg-gray-200 dark:bg-slate-800 text-gray-700 dark:text-slate-300 hover:bg-yellow-400/20 hover:text-yellow-600"
+                          ? "bg-amber-400 text-slate-950 shadow-xs"
+                          : "bg-gray-200 dark:bg-slate-800 text-gray-700 dark:text-slate-300 hover:bg-amber-400/20 hover:text-amber-600"
                       }`}
                     >
                       4WD (4x4)
@@ -1370,246 +1631,6 @@ export default function DashboardContent() {
             </button>
           </div>
 
-          {/* 2. TELEMETRI */}
-          <div
-            className={`flex flex-col justify-between rounded-2xl border p-5 backdrop-blur-md transition-all ${cardBgClass}`}
-          >
-            <h2 className="mb-4 text-xs font-bold uppercase tracking-wider font-mono">
-              TELEMETRI
-            </h2>
-
-            <div className="space-y-4">
-              {/* Kecepatan */}
-              <div className={`rounded-xl border p-3 ${innerCardClass}`}>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-500/10 text-amber-500">
-                      ⏱
-                    </span>
-                    <span
-                      className={`text-xs font-bold font-mono ${textSubClass}`}
-                    >
-                      KECEPATAN
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-2xl font-black font-mono text-amber-500">
-                      {speed}
-                    </span>
-                    <span className="ml-1 text-xs font-mono text-slate-400">
-                      km/h
-                    </span>
-                  </div>
-                </div>
-                {/* Speed Sparkline area graph */}
-                <div className="mt-2 h-8 w-full">
-                  <svg
-                    className="w-full h-full"
-                    viewBox="0 0 100 25"
-                    preserveAspectRatio="none"
-                  >
-                    <path
-                      d="M0,20 Q15,10 30,18 T60,8 T90,15 L100,12 L100,25 L0,25 Z"
-                      className="fill-amber-500/20"
-                    />
-                    <path
-                      d="M0,20 Q15,10 30,18 T60,8 T90,15 L100,12"
-                      fill="none"
-                      className="stroke-amber-400"
-                      strokeWidth="2"
-                    />
-                  </svg>
-                </div>
-              </div>
-
-              {/* RPM Motor (ESP32 Live Broadcast Telemetry) */}
-              <div className={`rounded-xl border p-3 ${innerCardClass}`}>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-cyan-500/10 text-cyan-400">
-                      ⚙️
-                    </span>
-                    <span
-                      className={`text-xs font-bold font-mono ${textSubClass}`}
-                    >
-                      RPM MOTOR (ESP32)
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-2xl font-black font-mono text-cyan-400">
-                      {espRpm}
-                    </span>
-                    <span className="ml-1 text-xs font-mono text-slate-400">
-                      RPM
-                    </span>
-                  </div>
-                </div>
-                {/* Visual indicator bar */}
-                <div className="mt-2 h-2 w-full rounded-full bg-gray-200 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full bg-cyan-400 transition-all duration-300 rounded-full"
-                    style={{
-                      width: `${Math.min(100, (espRpm / 3000) * 100)}%`,
-                    }}
-                  ></div>
-                </div>
-              </div>
-
-              {/* Sudut / Angle */}
-              <div className={`rounded-xl border p-3 ${innerCardClass}`}>
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-500/10 text-blue-500">
-                      🧭
-                    </span>
-                    <span
-                      className={`text-xs font-bold font-mono ${textSubClass}`}
-                    >
-                      SUDUT
-                    </span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-2xl font-black font-mono text-blue-500">
-                      {steeringAngle}°
-                    </span>
-                    <span className="ml-1 text-xs font-mono text-slate-400">
-                      deg
-                    </span>
-                  </div>
-                </div>
-                {/* Angle Sparkline area graph */}
-                <div className="mt-2 h-8 w-full">
-                  <svg
-                    className="w-full h-full"
-                    viewBox="0 0 100 25"
-                    preserveAspectRatio="none"
-                  >
-                    <path
-                      d="M0,15 Q20,22 40,12 T80,18 L100,14 L100,25 L0,25 Z"
-                      className="fill-blue-500/20"
-                    />
-                    <path
-                      d="M0,15 Q20,22 40,12 T80,18 L100,14"
-                      fill="none"
-                      className="stroke-blue-400"
-                      strokeWidth="2"
-                    />
-                  </svg>
-                </div>
-              </div>
-
-              {/* Signal RX/TX */}
-              <div className={`rounded-xl border p-3 ${innerCardClass}`}>
-                <div className="flex items-center justify-between mb-2">
-                  <span
-                    className={`text-xs font-bold font-mono ${textSubClass}`}
-                  >
-                    SIGNAL RX/TX
-                  </span>
-                  <span
-                    className={`rounded border text-[10px] font-bold font-mono px-2 py-0.5 ${
-                      isEspConnected
-                        ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-500"
-                        : "bg-amber-500/10 border-amber-500/30 text-amber-500"
-                    }`}
-                  >
-                    {isEspConnected ? "STABIL (ESP32 ON)" : "STANDBY"}
-                  </span>
-                </div>
-
-                {/* Level indicator bar */}
-                <div className="h-2 w-full rounded-full bg-gray-200 dark:bg-slate-800 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-300 ${
-                      isEspConnected
-                        ? "w-[96%] bg-emerald-400"
-                        : "w-[40%] bg-amber-400"
-                    }`}
-                  ></div>
-                </div>
-
-                <div className="flex justify-between text-[10px] font-mono text-slate-400 mt-2">
-                  <span>LAT: {isEspConnected ? "8ms" : "--"}</span>
-                  <span>LOSS: {isEspConnected ? "0.01%" : "--"}</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* 3. NAVIGASI GPS */}
-          <div
-            className={`flex flex-col justify-between rounded-2xl border p-5 backdrop-blur-md transition-all ${cardBgClass}`}
-          >
-            <div className="flex items-center justify-between mb-3">
-              <h2 className="text-xs font-bold uppercase tracking-wider font-mono">
-                NAVIGASI GPS
-              </h2>
-              <span className="text-[10px] font-mono text-emerald-500 font-bold">
-                FIX 3D (12 SATS)
-              </span>
-            </div>
-
-            {/* GPS Map Image Container */}
-            <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-gray-200 dark:border-slate-800 bg-slate-950">
-              <Image
-                src="/images/gps_map.jpg"
-                alt="GPS Satellite Map View"
-                fill
-                className="object-cover"
-              />
-
-              {/* Map controls overlay */}
-              <div className="absolute top-2 left-2 flex flex-col gap-1 z-10">
-                <button className="h-6 w-6 rounded bg-slate-900/80 backdrop-blur-xs text-white text-xs font-bold flex items-center justify-center border border-white/20 hover:bg-slate-800 cursor-pointer">
-                  +
-                </button>
-                <button className="h-6 w-6 rounded bg-slate-900/80 backdrop-blur-xs text-white text-xs font-bold flex items-center justify-center border border-white/20 hover:bg-slate-800 cursor-pointer">
-                  -
-                </button>
-                <button className="h-6 w-6 rounded bg-slate-900/80 backdrop-blur-xs text-white text-xs flex items-center justify-center border border-white/20 hover:bg-slate-800 cursor-pointer">
-                  🧭
-                </button>
-              </div>
-
-              {/* Rover Pin Marker */}
-              <div className="absolute top-1/2 right-1/3 -translate-x-1/2 -translate-y-1/2 flex items-center justify-center z-10">
-                <div className="relative flex items-center justify-center">
-                  <span className="absolute h-8 w-8 rounded-full bg-amber-500/40 animate-ping"></span>
-                  <div className="flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-slate-950 font-black text-[10px] shadow-lg shadow-amber-500/50">
-                    P
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Bottom GPS Coordinates */}
-            <div
-              className={`mt-3 grid grid-cols-2 gap-2 rounded-xl border p-2.5 text-[10px] font-mono ${innerCardClass}`}
-            >
-              <div>
-                <span className={`block ${textSubClass}`}>LATITUDO</span>
-                <span className="font-bold text-gray-900 dark:text-slate-200">
-                  -6.9141234
-                </span>
-              </div>
-              <div>
-                <span className={`block ${textSubClass}`}>LONGITUDO</span>
-                <span className="font-bold text-gray-900 dark:text-slate-200">
-                  107.6094321
-                </span>
-              </div>
-              <div>
-                <span className={`block ${textSubClass}`}>ARAH</span>
-                <span className="font-bold text-gray-900 dark:text-slate-200">
-                  128°
-                </span>
-              </div>
-              <div>
-                <span className={`block ${textSubClass}`}>KEC. GPS</span>
-                <span className="font-bold text-amber-500">{speed} km/h</span>
-              </div>
-            </div>
-          </div>
         </div>
 
         {/* ========================================================================= */}
@@ -1700,7 +1721,7 @@ export default function DashboardContent() {
                       log.type === "warning"
                         ? "text-red-500 dark:text-red-400"
                         : log.type === "highlight"
-                          ? "text-blue-600 dark:text-blue-400 font-bold"
+                          ? "text-amber-600 dark:text-amber-400 font-bold"
                           : log.type === "success"
                             ? "text-emerald-600 dark:text-emerald-400"
                             : isDark
@@ -1729,7 +1750,7 @@ export default function DashboardContent() {
                 <span className="font-bold">SISTEM NORMAL</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="text-blue-500">🔒</span>
+                <span className="text-amber-500">🔒</span>
                 <span className={textSubClass}>DATA TERENKRIPSI</span>
               </div>
             </div>
