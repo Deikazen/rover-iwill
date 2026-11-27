@@ -462,7 +462,9 @@ export default function DashboardContent() {
         if (gp) {
           const isG29 = gp.id.toLowerCase().includes("g29");
           const steerAxis = gp.axes[0] ?? 0;
-          const gasAxis = isG29 ? (gp.axes[2] ?? 1) : (gp.axes[1] ?? gp.axes[5] ?? 1);
+          const gasAxis = isG29
+            ? (gp.axes[2] ?? 1)
+            : (gp.axes[1] ?? gp.axes[5] ?? 1);
           const brakeAxis = isG29 ? (gp.axes[3] ?? 1) : (gp.axes[2] ?? 1);
           const clutchAxis = isG29 ? (gp.axes[1] ?? 1) : (gp.axes[4] ?? 1);
           const calibrated = gasAxis !== 0 && brakeAxis !== 0;
@@ -648,9 +650,9 @@ export default function DashboardContent() {
   const isDark = themeMode === "dark";
   const cardBgClass = isDark
     ? "bg-slate-900/90 border-slate-800 text-white shadow-xl shadow-black/20"
-    : "bg-white/80 border-gray-200/80 text-gray-900 shadow-xs backdrop-blur-md";
+    : "bg-white/80 border-gray-200/80 text-slate-200 shadow-xs backdrop-blur-md";
 
-  const textSubClass = isDark ? "text-slate-400" : "text-gray-500";
+  const textSubClass = isDark ? "text-slate-200" : "text-slate-200";
   const innerCardClass = isDark
     ? "bg-slate-950/80 border-slate-800/80"
     : "bg-gray-50/80 border-gray-200/60";
@@ -663,7 +665,7 @@ export default function DashboardContent() {
 
   return (
     <section
-      className={`relative min-h-screen overflow-hidden pt-24 pb-16 transition-colors duration-300 md:pt-28 md:pb-24 ${isDark ? "bg-slate-950 text-slate-100" : "bg-gray-50 text-gray-900"}`}
+      className={`relative min-h-screen overflow-hidden pt-24 pb-16 transition-colors duration-300 md:pt-28 md:pb-24 ${isDark ? "bg-slate-950 text-white" : "bg-gray-50 text-slate-200"}`}
     >
       <PageIllustration />
 
@@ -683,8 +685,8 @@ export default function DashboardContent() {
               <div
                 className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-semibold ${
                   isTerminated || !isEspConnected
-                    ? "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400"
-                    : "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                    ? "border-red-500/30 bg-red-500/10 text-white dark:text-white"
+                    : "border-emerald-500/30 bg-emerald-500/10 text-white dark:text-white"
                 }`}
               >
                 <span
@@ -704,30 +706,12 @@ export default function DashboardContent() {
               </div>
             </div>
 
-            {/* Metrics Pills: IP, PING, FPS, TIME */}
+            {/* Metrics Pills: TIME */}
             <div className="flex flex-wrap items-center gap-3 sm:gap-6 text-xs font-mono">
-              <div className="flex items-center gap-2 rounded-xl border border-gray-200 dark:border-slate-800 bg-white/50 dark:bg-slate-900/50 px-3 py-1.5 shadow-2xs">
-                <span className={textSubClass}>IP ESP32</span>
-                <span className="font-bold text-amber-600 dark:text-amber-400 font-mono">
-                  {esp32Ip}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2 rounded-xl border border-gray-200 dark:border-slate-800 bg-white/50 dark:bg-slate-900/50 px-3 py-1.5 shadow-2xs">
-                <span className={textSubClass}>PING</span>
-                <span className="font-bold text-emerald-600 dark:text-emerald-400">
-                  {ping} ms
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2 rounded-xl border border-gray-200 dark:border-slate-800 bg-white/50 dark:bg-slate-900/50 px-3 py-1.5 shadow-2xs">
-                <span className={textSubClass}>FPS</span>
-                <span className="font-bold text-amber-500">{fps}</span>
-              </div>
 
               <div className="flex items-center gap-2 rounded-xl border border-gray-200 dark:border-slate-800 bg-white/50 dark:bg-slate-900/50 px-3 py-1.5 shadow-2xs">
                 <span className={textSubClass}>TIME</span>
-                <span className="font-bold text-gray-900 dark:text-white font-mono">
+                <span className="font-bold text-slate-200 dark:text-white font-mono">
                   {currentTime}
                 </span>
               </div>
@@ -740,10 +724,10 @@ export default function DashboardContent() {
                 type="button"
                 onClick={handleResync}
                 disabled={isResynced}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-gray-700 dark:text-slate-200 hover:bg-amber-500/10 hover:border-amber-500/40 hover:text-amber-500 dark:hover:text-amber-400 transition-all cursor-pointer shadow-xs"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-semibold text-slate-200 dark:text-white hover:bg-amber-500/10 hover:border-amber-500/40 hover:text-white dark:hover:text-white transition-all cursor-pointer shadow-xs"
               >
                 <svg
-                  className={`h-3.5 w-3.5 ${isResynced ? "animate-spin text-amber-500" : ""}`}
+                  className={`h-3.5 w-3.5 ${isResynced ? "animate-spin text-white" : ""}`}
                   fill="none"
                   viewBox="0 0 24 24"
                   stroke="currentColor"
@@ -785,7 +769,7 @@ export default function DashboardContent() {
 
         {/* Resync Toast Notification */}
         {isResynced && (
-          <div className="mb-6 rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-amber-600 dark:text-amber-400 flex items-center justify-between animate-fade-in font-mono">
+          <div className="mb-6 rounded-xl bg-amber-500/10 border border-amber-500/30 p-3 text-xs text-white dark:text-white flex items-center justify-between animate-fade-in font-mono">
             <span>
               ⚡ Telemetry channel resynchronized with rover unit (0 dropouts
               detected).
@@ -806,7 +790,7 @@ export default function DashboardContent() {
               <h2 className="text-xs font-bold uppercase tracking-wider font-mono flex items-center gap-2">
                 <span>KAMERA DEPAN</span>
               </h2>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 font-mono">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-white dark:text-white font-mono">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                 LIVE
               </span>
@@ -842,7 +826,7 @@ export default function DashboardContent() {
                 </div>
 
                 <div className="flex justify-between items-end">
-                  <span className="bg-black/60 backdrop-blur-xs text-amber-400 text-[10px] font-mono px-2 py-0.5 rounded border border-white/20">
+                  <span className="bg-black/60 backdrop-blur-xs text-white text-[10px] font-mono px-2 py-0.5 rounded border border-white/20">
                     PITCH: +2.4° | ROLL: -1.2°
                   </span>
                   <span className="bg-black/60 backdrop-blur-xs text-white/80 text-[10px] font-mono px-2 py-0.5 rounded border border-white/20">
@@ -860,7 +844,7 @@ export default function DashboardContent() {
               <h2 className="text-xs font-bold uppercase tracking-wider font-mono flex items-center gap-2">
                 <span>SCAN LIDAR (2D)</span>
               </h2>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 font-mono">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-white dark:text-white font-mono">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-ping"></span>
                 AKTIF
               </span>
@@ -884,37 +868,37 @@ export default function DashboardContent() {
                 </div>
 
                 {/* Radial Distance Labels */}
-                <span className="absolute top-1 text-[9px] font-mono text-emerald-500/80 font-bold">
+                <span className="absolute top-1 text-[9px] font-mono text-white/80 font-bold">
                   N
                 </span>
-                <span className="absolute bottom-1 text-[9px] font-mono text-emerald-500/80 font-bold">
+                <span className="absolute bottom-1 text-[9px] font-mono text-white/80 font-bold">
                   S
                 </span>
-                <span className="absolute left-1 text-[9px] font-mono text-emerald-500/80 font-bold">
+                <span className="absolute left-1 text-[9px] font-mono text-white/80 font-bold">
                   W
                 </span>
-                <span className="absolute right-1 text-[9px] font-mono text-emerald-500/80 font-bold">
+                <span className="absolute right-1 text-[9px] font-mono text-white/80 font-bold">
                   E
                 </span>
 
-                <span className="absolute top-7 right-3 text-[7px] font-mono text-slate-500">
+                <span className="absolute top-7 right-3 text-[7px] font-mono text-slate-200">
                   5 m
                 </span>
-                <span className="absolute top-11 right-5 text-[7px] font-mono text-slate-500">
+                <span className="absolute top-11 right-5 text-[7px] font-mono text-slate-200">
                   4 m
                 </span>
-                <span className="absolute top-14 right-7 text-[7px] font-mono text-slate-500">
+                <span className="absolute top-14 right-7 text-[7px] font-mono text-slate-200">
                   3 m
                 </span>
-                <span className="absolute top-16 right-9 text-[7px] font-mono text-slate-500">
+                <span className="absolute top-16 right-9 text-[7px] font-mono text-slate-200">
                   2 m
                 </span>
-                <span className="absolute top-18 right-11 text-[7px] font-mono text-slate-500">
+                <span className="absolute top-18 right-11 text-[7px] font-mono text-slate-200">
                   1 m
                 </span>
 
                 {/* Center Rover Icon */}
-                <div className="z-10 flex h-5 w-5 items-center justify-center rounded-md bg-amber-500 text-[10px] font-bold text-slate-950 shadow-xs">
+                <div className="z-10 flex h-5 w-5 items-center justify-center rounded-md bg-amber-500 text-[10px] font-bold text-white shadow-xs">
                   ((•))
                 </div>
 
@@ -944,7 +928,7 @@ export default function DashboardContent() {
               <h2 className="text-xs font-bold uppercase tracking-wider font-mono flex items-center gap-2">
                 <span>KAMERA BELAKANG</span>
               </h2>
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 font-mono">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-white dark:text-white font-mono">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
                 LIVE
               </span>
@@ -1017,14 +1001,14 @@ export default function DashboardContent() {
                   <h2 className="text-xs font-bold uppercase tracking-wider font-mono">
                     KONTROL KENDALI
                   </h2>
-                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-500 border border-amber-500/30">
+                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded bg-amber-500/10 text-white border border-amber-500/30">
                     ESP32
                   </span>
                   <span
                     className={`text-[9px] font-mono px-1.5 py-0.5 rounded border ${
                       gamepadDetected
-                        ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
-                        : "bg-slate-500/10 text-slate-400 border-slate-500/30"
+                        ? "bg-emerald-500/10 text-white border-emerald-500/30"
+                        : "bg-slate-500/10 text-slate-200 border-slate-500/30"
                     }`}
                   >
                     {gamepadDetected ? "🎮 G29 COCKPIT" : "⌨️ KEYBOARD"}
@@ -1032,16 +1016,16 @@ export default function DashboardContent() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[9px] font-mono font-bold text-emerald-500">
+                  <span className="hidden sm:inline-flex items-center gap-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[9px] font-mono font-bold text-white">
                     FAILSAFE ACTV
                   </span>
                   <span
                     className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-mono font-bold border ${
                       isEspConnected
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
+                        ? "border-emerald-500/30 bg-emerald-500/10 text-white dark:text-white"
                         : isEspConnecting
-                          ? "border-amber-500/30 bg-amber-500/10 text-amber-500 animate-pulse"
-                          : "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400"
+                          ? "border-amber-500/30 bg-amber-500/10 text-white animate-pulse"
+                          : "border-red-500/30 bg-red-500/10 text-white dark:text-white"
                     }`}
                   >
                     <span
@@ -1064,7 +1048,7 @@ export default function DashboardContent() {
                     type="button"
                     onClick={() => setShowConfig(!showConfig)}
                     title="Pengaturan IP ESP32 & Backend"
-                    className="p-1 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-amber-400 hover:text-slate-950 transition-colors text-xs cursor-pointer"
+                    className="p-1 rounded-lg border border-gray-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-amber-400 hover:text-white transition-colors text-xs cursor-pointer"
                   >
                     ⚙️
                   </button>
@@ -1074,15 +1058,15 @@ export default function DashboardContent() {
               {/* IP Configuration Bar */}
               {showConfig && (
                 <div className={`mb-3 rounded-xl border p-3 ${innerCardClass}`}>
-                  <div className="text-[10px] font-bold font-mono uppercase mb-2 text-amber-500 flex justify-between items-center">
+                  <div className="text-[10px] font-bold font-mono uppercase mb-2 text-white flex justify-between items-center">
                     <span>KONFIGURASI BACKEND & ESP32</span>
-                    <span className="text-slate-400 text-[9px] lowercase font-normal">
+                    <span className="text-slate-200 text-[9px] lowercase font-normal">
                       ws port: 81
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-mono mb-2">
                     <div>
-                      <label className="block text-[9px] text-slate-400 mb-1">
+                      <label className="block text-[9px] text-slate-200 mb-1">
                         IP ESP32
                       </label>
                       <input
@@ -1090,11 +1074,11 @@ export default function DashboardContent() {
                         value={esp32Ip}
                         onChange={(e) => setEsp32Ip(e.target.value)}
                         placeholder="192.168.1.132"
-                        className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-amber-400 text-xs font-mono"
+                        className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-white text-xs font-mono"
                       />
                     </div>
                     <div>
-                      <label className="block text-[9px] text-slate-400 mb-1">
+                      <label className="block text-[9px] text-slate-200 mb-1">
                         BACKEND URL
                       </label>
                       <input
@@ -1102,7 +1086,7 @@ export default function DashboardContent() {
                         value={backendUrl}
                         onChange={(e) => setBackendUrl(e.target.value)}
                         placeholder="http://127.0.0.1:8000"
-                        className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-slate-300 text-xs font-mono"
+                        className="w-full px-2 py-1 rounded bg-slate-900 border border-slate-700 text-white text-xs font-mono"
                       />
                     </div>
                   </div>
@@ -1129,7 +1113,7 @@ export default function DashboardContent() {
                     )}
                   </div>
                   {espError && (
-                    <p className="mt-2 text-[10px] font-mono text-red-400">
+                    <p className="mt-2 text-[10px] font-mono text-white">
                       ⚠️ {espError}
                     </p>
                   )}
@@ -1141,53 +1125,53 @@ export default function DashboardContent() {
                 className={`mb-3 grid grid-cols-2 gap-2 rounded-xl border p-2 text-center font-mono sm:grid-cols-4 ${innerCardClass}`}
               >
                 <div>
-                  <span className="block text-[9px] text-slate-400 uppercase">
+                  <span className="block text-[9px] text-slate-200 uppercase">
                     AKSI
                   </span>
                   <span
                     className={`text-[11px] font-black ${
                       espAction.startsWith("MAJU")
-                        ? "text-emerald-400"
+                        ? "text-white"
                         : espAction.startsWith("MUNDUR")
-                          ? "text-amber-400"
+                          ? "text-white"
                           : espAction.includes("KIRI") ||
                               espAction.includes("KANAN")
-                            ? "text-amber-400"
-                            : "text-red-400"
+                            ? "text-white"
+                            : "text-white"
                     }`}
                   >
                     {espAction}
                   </span>
                 </div>
                 <div>
-                  <span className="block text-[9px] text-slate-400 uppercase">
+                  <span className="block text-[9px] text-slate-200 uppercase">
                     BTS PWM
                   </span>
-                  <span className="text-[11px] font-black text-amber-400">
+                  <span className="text-[11px] font-black text-white">
                     {espTargetSpeed > 0 ? espTargetSpeed : espSpeedBts}{" "}
-                    <span className="text-[8px] font-normal text-slate-400">
+                    <span className="text-[8px] font-normal text-slate-200">
                       /150
                     </span>
                   </span>
                 </div>
                 <div>
-                  <span className="block text-[9px] text-slate-400 uppercase">
+                  <span className="block text-[9px] text-slate-200 uppercase">
                     RPM LIVE
                   </span>
-                  <span className="text-[11px] font-black text-amber-400">
+                  <span className="text-[11px] font-black text-white">
                     {espRpm}{" "}
-                    <span className="text-[8px] font-normal text-slate-400">
+                    <span className="text-[8px] font-normal text-slate-200">
                       RPM
                     </span>
                   </span>
                 </div>
                 <div>
-                  <span className="block text-[9px] text-slate-400 uppercase">
+                  <span className="block text-[9px] text-slate-200 uppercase">
                     INPUT
                   </span>
                   <span
                     className={`text-[11px] font-black ${
-                      gamepadDetected ? "text-emerald-400" : "text-amber-400"
+                      gamepadDetected ? "text-white" : "text-white"
                     }`}
                   >
                     {activeInputLabel}
@@ -1209,24 +1193,24 @@ export default function DashboardContent() {
                       onClick={findGamepad}
                       className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded cursor-pointer transition-all border ${
                         gamepadDetected
-                          ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
-                          : "bg-gray-200 dark:bg-slate-800 text-slate-400 border-transparent hover:text-amber-400"
+                          ? "bg-emerald-500/10 text-white border-emerald-500/30"
+                          : "bg-gray-200 dark:bg-slate-800 text-slate-200 border-transparent hover:text-white"
                       }`}
                       title="Deteksi ulang Logitech G29 via Gamepad API"
                     >
-                      🎮 SYNC G29
+                      SYNC G29
                     </button>
                     <button
                       type="button"
                       onClick={() => setKeyboardEnabled(!keyboardEnabled)}
                       className={`text-[9px] font-mono font-bold px-2 py-0.5 rounded cursor-pointer transition-all ${
                         keyboardEnabled
-                          ? "bg-amber-500/20 text-amber-400 border border-amber-500/30"
-                          : "bg-gray-200 dark:bg-slate-800 text-slate-500"
+                          ? "bg-amber-500/20 text-white border border-amber-500/30"
+                          : "bg-gray-200 dark:bg-slate-800 text-slate-200"
                       }`}
                       title="Aktifkan kontrol keyboard: W, A, S, D, Q, E, C, X, Spasi"
                     >
-                      ⌨️ KEYBOARD: {keyboardEnabled ? "AKTIF" : "NONAKTIF"}
+                      KEYBOARD: {keyboardEnabled ? "AKTIF" : "NONAKTIF"}
                     </button>
                   </div>
                 </div>
@@ -1239,8 +1223,8 @@ export default function DashboardContent() {
                     onClick={() => sendRoverCommand("w", "MAJU")}
                     className={`w-28 py-2 rounded-xl font-mono text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer shadow-xs ${
                       activeKey === "W" || espAction.startsWith("MAJU")
-                        ? "bg-emerald-500 text-slate-950 scale-95 shadow-emerald-500/30"
-                        : "bg-emerald-600/20 hover:bg-emerald-500/40 text-emerald-400 border border-emerald-500/30"
+                        ? "bg-emerald-500 text-white scale-95 shadow-emerald-500/30"
+                        : "bg-emerald-600/20 hover:bg-emerald-500/40 text-white border border-emerald-500/30"
                     }`}
                   >
                     ▲ MAJU{" "}
@@ -1260,8 +1244,8 @@ export default function DashboardContent() {
                       }}
                       className={`w-20 py-2 rounded-xl font-mono text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer shadow-xs ${
                         activeKey === "A" || espAction.includes("KIRI")
-                          ? "bg-amber-500 text-slate-950 scale-95"
-                          : "bg-amber-600/20 hover:bg-amber-500/40 text-amber-400 border border-amber-500/30"
+                          ? "bg-amber-500 text-white scale-95"
+                          : "bg-amber-600/20 hover:bg-amber-500/40 text-white border border-amber-500/30"
                       }`}
                     >
                       ◀ KIRI{" "}
@@ -1277,7 +1261,7 @@ export default function DashboardContent() {
                       className={`w-22 py-2.5 rounded-xl font-mono text-xs font-black flex flex-col items-center justify-center transition-all cursor-pointer shadow-md ${
                         activeKey === "X" || espAction === "STOP"
                           ? "bg-red-500 text-white scale-95 shadow-red-500/40"
-                          : "bg-red-600/30 hover:bg-red-600/50 text-red-300 border border-red-500/40"
+                          : "bg-red-600/30 hover:bg-red-600/50 text-white border border-red-500/40"
                       }`}
                     >
                       <span>🛑 STOP</span>
@@ -1295,8 +1279,8 @@ export default function DashboardContent() {
                       }}
                       className={`w-20 py-2 rounded-xl font-mono text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer shadow-xs ${
                         activeKey === "D" || espAction.includes("KANAN")
-                          ? "bg-amber-500 text-slate-950 scale-95"
-                          : "bg-amber-600/20 hover:bg-amber-500/40 text-amber-400 border border-amber-500/30"
+                          ? "bg-amber-500 text-white scale-95"
+                          : "bg-amber-600/20 hover:bg-amber-500/40 text-white border border-amber-500/30"
                       }`}
                     >
                       KANAN ▶{" "}
@@ -1312,8 +1296,8 @@ export default function DashboardContent() {
                     onClick={() => sendRoverCommand("s", "MUNDUR")}
                     className={`w-28 py-2 rounded-xl font-mono text-xs font-black flex items-center justify-center gap-1 transition-all cursor-pointer shadow-xs ${
                       activeKey === "S" || espAction.startsWith("MUNDUR")
-                        ? "bg-amber-500 text-slate-950 scale-95 shadow-amber-500/30"
-                        : "bg-amber-600/20 hover:bg-amber-500/40 text-amber-400 border border-amber-500/30"
+                        ? "bg-amber-500 text-white scale-95 shadow-amber-500/30"
+                        : "bg-amber-600/20 hover:bg-amber-500/40 text-white border border-amber-500/30"
                     }`}
                   >
                     ▼ MUNDUR{" "}
@@ -1330,8 +1314,8 @@ export default function DashboardContent() {
                         sendRoverCommand("L", "PULSE KIRI");
                         handleSteer(-5);
                       }}
-                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-amber-500/20 text-amber-300 font-semibold transition-all cursor-pointer ${
-                        activeKey === "Q" ? "bg-amber-500 text-slate-950" : ""
+                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-amber-500/20 text-white font-semibold transition-all cursor-pointer ${
+                        activeKey === "Q" ? "bg-amber-500 text-white" : ""
                       }`}
                       title="Pulse belok kiri 85ms burst (L)"
                     >
@@ -1340,8 +1324,8 @@ export default function DashboardContent() {
                     <button
                       type="button"
                       onClick={handleSteerResetWithCommand}
-                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-amber-400/20 text-amber-300 font-semibold transition-all cursor-pointer ${
-                        activeKey === "C" ? "bg-amber-400 text-slate-950" : ""
+                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-amber-400/20 text-white font-semibold transition-all cursor-pointer ${
+                        activeKey === "C" ? "bg-amber-400 text-white" : ""
                       }`}
                       title="Kemudi lurus ke tengah (c)"
                     >
@@ -1353,8 +1337,8 @@ export default function DashboardContent() {
                         sendRoverCommand("R", "PULSE KANAN");
                         handleSteer(5);
                       }}
-                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-amber-500/20 text-amber-300 font-semibold transition-all cursor-pointer ${
-                        activeKey === "E" ? "bg-amber-500 text-slate-950" : ""
+                      className={`flex-1 py-1 px-1 rounded-lg border border-slate-700 bg-slate-900/80 hover:bg-amber-500/20 text-white font-semibold transition-all cursor-pointer ${
+                        activeKey === "E" ? "bg-amber-500 text-white" : ""
                       }`}
                       title="Pulse belok kanan 85ms burst (R)"
                     >
@@ -1362,7 +1346,7 @@ export default function DashboardContent() {
                     </button>
                   </div>
                   {/* G29 hardware status */}
-                  <div className="mt-2 flex w-full items-center justify-between gap-2 rounded-lg border border-dashed border-slate-700/60 px-2 py-1 text-[9px] font-mono text-slate-400">
+                  <div className="mt-2 flex w-full items-center justify-between gap-2 rounded-lg border border-dashed border-slate-700/60 px-2 py-1 text-[9px] font-mono text-slate-200">
                     <span
                       className="min-w-0 flex-1 truncate"
                       title={hardwareId}
@@ -1371,7 +1355,7 @@ export default function DashboardContent() {
                     </span>
                     <span
                       className={`shrink-0 font-bold ${
-                        gamepadDetected ? "text-emerald-400" : "text-amber-400"
+                        gamepadDetected ? "text-white" : "text-white"
                       }`}
                     >
                       {gamepadDetected ? "● G29 LIVE" : "○ G29 STANDBY"}
@@ -1393,8 +1377,8 @@ export default function DashboardContent() {
                     <span
                       className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded border ${
                         gamepadDetected
-                          ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
-                          : "text-slate-400 border-slate-600/30 bg-slate-500/10"
+                          ? "text-white border-emerald-500/30 bg-emerald-500/10"
+                          : "text-slate-200 border-slate-600/30 bg-slate-500/10"
                       }`}
                     >
                       {gamepadDetected ? "G29 LIVE" : "MANUAL"}
@@ -1413,7 +1397,7 @@ export default function DashboardContent() {
                       <span className="text-[9px] font-mono font-semibold">
                         KOPLING
                       </span>
-                      <span className="text-[9px] font-mono font-bold text-amber-500">
+                      <span className="text-[9px] font-mono font-bold text-white">
                         {pedalClutch}%
                       </span>
                     </div>
@@ -1431,10 +1415,10 @@ export default function DashboardContent() {
                           style={{ height: `${pedalBrake}%` }}
                         ></div>
                       </div>
-                      <span className="text-[9px] font-mono font-semibold text-red-400">
+                      <span className="text-[9px] font-mono font-semibold text-white">
                         REM
                       </span>
-                      <span className="text-[9px] font-mono font-bold text-red-500">
+                      <span className="text-[9px] font-mono font-bold text-white">
                         {pedalBrake}%
                       </span>
                     </button>
@@ -1450,7 +1434,7 @@ export default function DashboardContent() {
                       <span className="text-[9px] font-mono font-semibold">
                         GAS
                       </span>
-                      <span className="text-[9px] font-mono font-bold text-amber-500">
+                      <span className="text-[9px] font-mono font-bold text-white">
                         {pedalGas}%
                       </span>
                     </div>
@@ -1458,9 +1442,9 @@ export default function DashboardContent() {
 
                   {/* Master PWM / manual gas slider mapped to 0-150 */}
                   <div className="mt-2">
-                    <div className="mb-0.5 flex justify-between text-[9px] font-mono text-slate-400">
+                    <div className="mb-0.5 flex justify-between text-[9px] font-mono text-slate-200">
                       <span>MASTER PWM / GAS</span>
-                      <span className="font-bold text-amber-400">
+                      <span className="font-bold text-white">
                         {Math.round(gasLevel * 1.5)} PWM
                       </span>
                     </div>
@@ -1472,7 +1456,7 @@ export default function DashboardContent() {
                       onChange={(e) => handleGasChange(Number(e.target.value))}
                       className="w-full accent-amber-500 cursor-pointer h-1.5 bg-gray-200 dark:bg-slate-700 rounded-lg"
                     />
-                    <div className="mt-0.5 flex justify-between text-[8px] font-mono text-slate-400">
+                    <div className="mt-0.5 flex justify-between text-[8px] font-mono text-slate-200">
                       <span>0 PWM</span>
                       <span>
                         {gamepadDetected
@@ -1496,8 +1480,8 @@ export default function DashboardContent() {
                     <span
                       className={`text-[8px] font-mono font-bold px-1.5 py-0.5 rounded border ${
                         gamepadDetected
-                          ? "text-emerald-400 border-emerald-500/30 bg-emerald-500/10"
-                          : "text-slate-400 border-slate-600/30 bg-slate-500/10"
+                          ? "text-white border-emerald-500/30 bg-emerald-500/10"
+                          : "text-slate-200 border-slate-600/30 bg-slate-500/10"
                       }`}
                     >
                       {gamepadDetected ? "G29" : "TRIM"}
@@ -1513,7 +1497,7 @@ export default function DashboardContent() {
                       <div className="h-8 w-1 rounded-full bg-amber-400 shadow-xs shadow-amber-400"></div>
                     </div>
                     {/* Center Display */}
-                    <div className="z-10 flex h-10 w-10 items-center justify-center rounded-full bg-slate-900 border border-slate-700 text-xs font-mono font-black text-amber-400">
+                    <div className="z-10 flex h-10 w-10 items-center justify-center rounded-full bg-slate-900 border border-slate-700 text-xs font-mono font-black text-white">
                       {steeringAngle}°
                     </div>
                   </div>
@@ -1522,7 +1506,7 @@ export default function DashboardContent() {
                     <button
                       type="button"
                       onClick={() => handleSteerWithCommand(-5)}
-                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-gray-700 dark:text-slate-300 hover:bg-amber-400 hover:text-slate-950 transition-colors cursor-pointer"
+                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-200 dark:text-white hover:bg-amber-400 hover:text-white transition-colors cursor-pointer"
                       title="Belok kiri 5°"
                     >
                       ◀
@@ -1530,7 +1514,7 @@ export default function DashboardContent() {
                     <button
                       type="button"
                       onClick={handleSteerResetWithCommand}
-                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-gray-700 dark:text-slate-300 hover:bg-amber-400 hover:text-slate-950 transition-colors cursor-pointer"
+                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-200 dark:text-white hover:bg-amber-400 hover:text-white transition-colors cursor-pointer"
                       title="Kembalikan lurus ke tengah"
                     >
                       RESET
@@ -1538,14 +1522,14 @@ export default function DashboardContent() {
                     <button
                       type="button"
                       onClick={() => handleSteerWithCommand(5)}
-                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-gray-700 dark:text-slate-300 hover:bg-amber-400 hover:text-slate-950 transition-colors cursor-pointer"
+                      className="rounded bg-gray-200 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-200 dark:text-white hover:bg-amber-400 hover:text-white transition-colors cursor-pointer"
                       title="Belok kanan 5°"
                     >
                       ▶
                     </button>
                   </div>
 
-                  <span className="text-[9px] font-mono text-slate-400 mt-1">
+                  <span className="text-[9px] font-mono text-slate-200 mt-1">
                     SUDUT: {steeringAngle}°
                   </span>
                 </div>
@@ -1566,8 +1550,8 @@ export default function DashboardContent() {
                       onClick={() => setDriveMode("2WD")}
                       className={`flex-1 rounded-lg py-1 text-[10px] font-mono font-bold transition-all cursor-pointer ${
                         driveMode === "2WD"
-                          ? "bg-amber-400 text-slate-950 shadow-xs"
-                          : "bg-gray-200 dark:bg-slate-800 text-gray-700 dark:text-slate-300 hover:bg-amber-400/20 hover:text-amber-600"
+                          ? "bg-amber-400 text-white shadow-xs"
+                          : "bg-gray-200 dark:bg-slate-800 text-slate-200 dark:text-white hover:bg-amber-400/20 hover:text-white"
                       }`}
                     >
                       2WD (RWD)
@@ -1577,8 +1561,8 @@ export default function DashboardContent() {
                       onClick={() => setDriveMode("4WD")}
                       className={`flex-1 rounded-lg py-1 text-[10px] font-mono font-bold transition-all cursor-pointer ${
                         driveMode === "4WD"
-                          ? "bg-amber-400 text-slate-950 shadow-xs"
-                          : "bg-gray-200 dark:bg-slate-800 text-gray-700 dark:text-slate-300 hover:bg-amber-400/20 hover:text-amber-600"
+                          ? "bg-amber-400 text-white shadow-xs"
+                          : "bg-gray-200 dark:bg-slate-800 text-slate-200 dark:text-white hover:bg-amber-400/20 hover:text-white"
                       }`}
                     >
                       4WD (4x4)
@@ -1594,7 +1578,7 @@ export default function DashboardContent() {
                     >
                       PENGGERAK
                     </span>
-                    <span className="rounded bg-amber-500/20 text-amber-500 text-[9px] font-bold font-mono px-1.5 py-0.5">
+                    <span className="rounded bg-amber-500/20 text-white text-[9px] font-bold font-mono px-1.5 py-0.5">
                       {driveMode} AKTIF
                     </span>
                   </div>
@@ -1630,7 +1614,6 @@ export default function DashboardContent() {
               <span>EMERGENCY STOP (X / SPASI)</span>
             </button>
           </div>
-
         </div>
 
         {/* ========================================================================= */}
@@ -1665,7 +1648,7 @@ export default function DashboardContent() {
                         className={`h-1.5 w-1.5 rounded-full ${sensor.ok ? "bg-emerald-500" : "bg-red-500"}`}
                       ></span>
                       <span
-                        className={`text-[10px] font-mono font-bold ${sensor.ok ? "text-emerald-500" : "text-red-500"}`}
+                        className={`text-[10px] font-mono font-bold ${sensor.ok ? "text-white" : "text-white"}`}
                       >
                         {sensor.status}
                       </span>
@@ -1676,7 +1659,7 @@ export default function DashboardContent() {
             </div>
 
             {selectedSensor && (
-              <div className="mt-3 rounded-lg bg-amber-500/10 border border-amber-500/30 p-2.5 text-[11px] font-mono text-amber-600 dark:text-amber-400 flex items-center justify-between">
+              <div className="mt-3 rounded-lg bg-amber-500/10 border border-amber-500/30 p-2.5 text-[11px] font-mono text-white dark:text-white flex items-center justify-between">
                 <span>
                   Diagnostic check requested for {selectedSensor}... Status
                   nominal.
@@ -1699,7 +1682,7 @@ export default function DashboardContent() {
               <h2 className="text-xs font-bold uppercase tracking-wider font-mono">
                 LOG MISI
               </h2>
-              <span className="text-[10px] font-mono text-slate-400">
+              <span className="text-[10px] font-mono text-slate-200">
                 REAL-TIME TELEMETRY STREAM
               </span>
             </div>
@@ -1713,20 +1696,20 @@ export default function DashboardContent() {
                   key={index}
                   className="flex items-center gap-3 border-b border-gray-100 dark:border-slate-800/60 pb-1.5"
                 >
-                  <span className="font-bold text-amber-500 shrink-0">
+                  <span className="font-bold text-white shrink-0">
                     {log.time}
                   </span>
                   <span
                     className={`truncate ${
                       log.type === "warning"
-                        ? "text-red-500 dark:text-red-400"
+                        ? "text-white dark:text-white"
                         : log.type === "highlight"
-                          ? "text-amber-600 dark:text-amber-400 font-bold"
+                          ? "text-white dark:text-white font-bold"
                           : log.type === "success"
-                            ? "text-emerald-600 dark:text-emerald-400"
+                            ? "text-white dark:text-white"
                             : isDark
-                              ? "text-slate-300"
-                              : "text-gray-700"
+                              ? "text-white"
+                              : "text-slate-200"
                     }`}
                   >
                     {log.message}
@@ -1750,7 +1733,7 @@ export default function DashboardContent() {
                 <span className="font-bold">SISTEM NORMAL</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="text-amber-500">🔒</span>
+                <span className="text-white">🔒</span>
                 <span className={textSubClass}>DATA TERENKRIPSI</span>
               </div>
             </div>
@@ -1758,15 +1741,13 @@ export default function DashboardContent() {
             <div className="flex flex-wrap items-center gap-4 text-[11px]">
               <div>
                 <span className={textSubClass}>TEGANGAN BATERAI: </span>
-                <span className="font-bold text-amber-500">
-                  {batteryVoltage}V
-                </span>
+                <span className="font-bold text-white">{batteryVoltage}V</span>
               </div>
               <div>
                 <span className={textSubClass}>SUHU CPU: </span>
-                <span className="font-bold text-emerald-500">{cpuTemp}°C</span>
+                <span className="font-bold text-white">{cpuTemp}°C</span>
               </div>
-              <div className="font-bold text-gray-900 dark:text-white">
+              <div className="font-bold text-slate-200 dark:text-white">
                 V2.4.1-STABLE
               </div>
             </div>
@@ -1780,10 +1761,10 @@ export default function DashboardContent() {
           <div
             className={`max-w-md w-full rounded-2xl border p-6 shadow-2xl ${cardBgClass}`}
           >
-            <h3 className="text-base font-bold font-mono text-red-500 flex items-center gap-2">
+            <h3 className="text-base font-bold font-mono text-white flex items-center gap-2">
               ⚠️ KONFIRMASI TERMINASI MISI
             </h3>
-            <p className="mt-2 text-xs font-mono text-gray-600 dark:text-slate-300">
+            <p className="mt-2 text-xs font-mono text-slate-200 dark:text-white">
               Apakah Anda yakin ingin{" "}
               {isTerminated ? "menghubungkan ulang" : "memutuskan koneksi"}{" "}
               telemetri unit Rover?
