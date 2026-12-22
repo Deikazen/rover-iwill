@@ -9,3 +9,7 @@ node_modules
 **/.flutter-plugins-dependencies
 **/ios/Flutter/ephemeral/
 **/macos/Flutter/ephemeral/
+**/.gradle/
+**/local.properties
+**/.idea/
+**/*.iml
