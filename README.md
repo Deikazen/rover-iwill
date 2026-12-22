@@ -1,6 +1,8 @@
 # ROVER IWILL
 
-<img src="frontend/public/images/rover.png" alt="ROVER IWILL" width="400">
+<p align="center">
+  <img src="frontend/public/images/rover.png" alt="ROVER IWILL" width="400">
+</p>
 
 ROVER IWILL adalah aplikasi ground control station (GCS) untuk memantau dan
 mengendalikan rover berbasis ESP32. Proyek ini terdiri dari:
