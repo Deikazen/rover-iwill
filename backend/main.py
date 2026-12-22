@@ -25,4 +25,5 @@ app.include_router(router, prefix='/items')
 app.include_router(rover_router, prefix='/rover', tags=['rover'])
 
 if __name__ == '__main__':
-    uvicorn.run("main:app", host='127.0.0.1', port=8000, reload=True)
+    # Listen on the LAN so the Flutter mobile app can reach this backend.
+    uvicorn.run("main:app", host='0.0.0.0', port=8000, reload=True)
