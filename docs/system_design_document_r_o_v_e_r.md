@@ -6,6 +6,8 @@ Dokumen ini menjelaskan arsitektur sistem, komponen, dan alur komunikasi data un
 
 ## 1. Ikhtisar Arsitektur
 
+![Diagram Arsitektur Sistem R.O.V.E.R](system-design-system-desgin.drawio.svg)
+
 Arsitektur sistem ini dibagi menjadi **4 lapisan (layer) utama**:
 1. **Client Layer** (Antarmuka Operator & Ground Control Station)
 2. **Infrastruktur Jaringan Nirkabel Multi-Hop** (Backbone Komunikasi)
@@ -63,3 +65,9 @@ Bertanggung jawab atas pencatatan log, penyimpanan data historis telemetri, dan 
 | **Web Dashboard** | **Backend REST API (Laptop GCS)** | HTTP / REST API (lokal) | Pengiriman/Pengambilan Log QoS & Telemetri |
 | **Mobile Interface** | **Backend REST API (Laptop GCS)** | HTTP / REST API (jaringan lokal) | Pengiriman/Pengambilan Log QoS & Telemetri |
 | **Backend REST API (Laptop GCS)** | **Supabase (PostgreSQL)** | Database Connection (internet) | Operasi CRUD Data Telemetri & Storage |
+
+---
+
+## 4. Diagram Skema Database
+
+![Diagram Skema Database R.O.V.E.R](<database-design-database-design.drawio (2).svg>)
