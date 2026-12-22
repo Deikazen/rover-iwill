@@ -6,7 +6,7 @@ Dokumen ini menjelaskan arsitektur sistem, komponen, dan alur komunikasi data un
 
 ## 1. Ikhtisar Arsitektur
 
-![Diagram Arsitektur Sistem R.O.V.E.R](system-design-system-desgin.drawio.svg)
+![Diagram Arsitektur Sistem R.O.V.E.R](system-design.drawio.svg)
 
 Arsitektur sistem ini dibagi menjadi **4 lapisan (layer) utama**:
 1. **Client Layer** (Antarmuka Operator & Ground Control Station)
@@ -70,4 +70,4 @@ Bertanggung jawab atas pencatatan log, penyimpanan data historis telemetri, dan 
 
 ## 4. Diagram Skema Database
 
-![Diagram Skema Database R.O.V.E.R](<database-design-database-design.drawio (2).svg>)
+![Diagram Skema Database R.O.V.E.R](database-design.drawio.svg)
