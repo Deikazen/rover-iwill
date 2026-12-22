@@ -1,145 +1,131 @@
-# Dokumentasi Skema Database Teleoperasi Rover
+# Dokumentasi Skema Database Telemetri Rover
 
-> **Catatan:** Dokumen ini menjelaskan skema lama (`teleoperation_sessions`). Skema aktif yang dipakai backend ada di `docs/query_supabase.sql`.
+Skema aktif ada di `docs/query_supabase.sql` dan diterapkan ke Supabase dengan
+`backend/migration.py`. Dokumen ini merangkum 7 tabel yang dipakai backend.
 
-Dokumen ini berisi definisi struktur tabel dan relasi basis data berdasarkan diagram ERD untuk sistem teleoperasi rover berbasis ESP32.
+## Aturan Waktu
 
----
+Semua kolom waktu bertipe `TIMESTAMP` (tanpa zona waktu) dan menyimpan jam
+lokal WIB (UTC+7). Default database `(NOW() AT TIME ZONE 'Asia/Jakarta')`;
+nilai dari backend memakai `_now_wib()` di
+`backend/app/services/telemetry_service.py`. Tampilkan apa adanya di SQL Editor.
 
-## Daftar Tabel
+## 1. `operation_sessions` — induk sesi operasi
 
-### 1. `teleoperation_sessions`
-Menyimpan informasi mengenai sesi teleoperasi yang dilakukan oleh operator.
-
-| Kolom | Tipe Data | Constraint | Keterangan |
+| Kolom | Tipe | Constraint | Keterangan |
 | :--- | :--- | :--- | :--- |
-| `session_id` | `bigserial` | **PK** | Identifikator unik sesi |
-| `session_code` | `varchar` | **UK** | Kode unik sesi |
-| `operator_name` | `varchar` | - | Nama operator yang mengendalikan |
-| `test_mode` | `varchar` | - | Mode pengujian yang digunakan |
-| `target_hop_count` | `smallint` | - | Target jumlah hop jaringan |
-| `route_segment` | `varchar` | - | Segmen rute yang dilalui |
-| `status` | `varchar` | - | Status sesi teleoperasi |
-| `started_at` | `timestamp` | - | Waktu mulai sesi |
-| `ended_at` | `timestamp` | - | Waktu berakhir sesi |
+| `session_id` | `bigserial` | PK | Identifikator sesi |
+| `session_code` | `varchar(50)` | UNIQUE NOT NULL | Contoh `RUN-20261222-132326-FE9F` |
+| `operator_name` | `varchar(100)` | - | Default backend `Operator GCS` |
+| `origin_location` | `varchar(100)` | default `LAB IWILL` | Lokasi asal |
+| `target_location` | `varchar(100)` | default `Gedung Rektorat (Gedung 15)` | Lokasi tujuan |
+| `cargo_weight_kg` | `numeric(5,2)` | - | Maks 50.00 kg |
+| `status` | `varchar(20)` | NOT NULL default `ACTIVE` | `ACTIVE`, `COMPLETED`, `ABORTED` |
+| `started_at` | `timestamp` | NOT NULL default WIB | Waktu mulai (dibuat saat `connect`) |
+| `ended_at` | `timestamp` | - | Diisi saat sesi ditutup |
 
----
+## 2. `control_input_logs` — log input kendali
 
-### 2. `esp32_nodes`
-Menyimpan data perangkat node ESP32 yang digunakan dalam topologi jaringan.
-
-| Kolom | Tipe Data | Constraint | Keterangan |
+| Kolom | Tipe | Constraint | Keterangan |
 | :--- | :--- | :--- | :--- |
-| `node_id` | `smallint` | **PK** | Identifikator unik node |
-| `node_code` | `varchar` | **UK** | Kode unik node |
-| `hop_order` | `smallint` | - | Urutan hop pada jaringan |
-| `hardware_type` | `varchar` | - | Tipe perangkat keras |
-| `mac_address` | `varchar` | **UK** | Alamat MAC perangkat |
-| `campus_location` | `varchar` | - | Lokasi penempatan node di kampus |
-| `is_active` | `boolean` | - | Status keaktifan node |
+| `log_id` | `bigserial` | PK | Identifikator log |
+| `session_id` | `bigint` | FK → `operation_sessions`, ON DELETE CASCADE | Sesi terkait |
+| `input_source` | `varchar(20)` | NOT NULL | Default dari endpoint `DASHBOARD`; bisa `KEYBOARD`, `LOGITECH_G29`, `DASHBOARD_BUTTON` |
+| `raw_input` | `jsonb` | NOT NULL | Contoh `{"command":"F100a"}` |
+| `mapped_command` | `varchar(30)` | NOT NULL | `FORWARD`, `BACKWARD_LEFT`, `EMERGENCY_STOP`, dll. |
+| `target_pwm` | `smallint` | NOT NULL | 0 atau 80–150 |
+| `recorded_at` | `timestamp` | NOT NULL default WIB | Waktu kejadian |
 
----
+## 3. `network_latency_logs` — log latensi dan QoS
 
-### 3. `power_usage_logs`
-Mencatat log penggunaan daya dan status baterai selama sesi berlangsung.
-
-| Kolom | Tipe Data | Constraint | Keterangan |
+| Kolom | Tipe | Constraint | Keterangan |
 | :--- | :--- | :--- | :--- |
-| `log_id` | `bigserial` | **PK** | Identifikator unik log |
-| `session_id` | `bigint` | **FK** | Referensi ke `teleoperation_sessions.session_id` |
-| `battery_voltage_v` | `numeric` | - | Tegangan baterai (Volt) |
-| `current_draw_a` | `numeric` | - | Arus listrik yang digunakan (Ampere) |
-| `power_usage_w` | `numeric` | - | Konsumsi daya (Watt) |
-| `energy_consumed_*` | `numeric` | - | Total energi yang dikonsumsi *(nama kolom terpotong)* |
-| `estimated_soc_pct` | `numeric` | - | Estimasi *State of Charge* baterai (%) |
-| `recorded_at` | `timestamp` | - | Waktu pencatatan data |
+| `log_id` | `bigserial` | PK | Identifikator log |
+| `session_id` | `bigint` | FK → `operation_sessions`, ON DELETE CASCADE | Sesi terkait |
+| `source_adapter` | `varchar(50)` | NOT NULL default `ALFA_1_GCS` | Adapter sumber |
+| `target_adapter` | `varchar(50)` | NOT NULL default `ALFA_2_RASPI_ROVER` | Adapter tujuan |
+| `latency_rtt_ms` | `numeric(7,2)` | NOT NULL | RTT ping WebSocket (ms) |
+| `packet_loss_pct` | `numeric(5,2)` | NOT NULL | Estimasi packet loss dari 12 sampel terakhir |
+| `throughput_kbps` | `numeric(10,2)` | - | Saat ini `NULL` |
+| `hop_count` | `smallint` | NOT NULL default `1` | Saat ini selalu `1` |
+| `link_quality_status` | `varchar(20)` | NOT NULL | `OPTIMAL`, `DEGRADED`, `TIMEOUT` |
+| `recorded_at` | `timestamp` | NOT NULL default WIB | Waktu sampel |
 
----
+## 4. `power_usage_logs` — log konsumsi daya
 
-### 4. `control_input_logs`
-Mencatat log perintah kontrol yang dikirimkan ke rover.
+Diisi lewat `POST /rover/telemetry/power` (tidak otomatis).
 
-| Kolom | Tipe Data | Constraint | Keterangan |
+| Kolom | Tipe | Constraint | Keterangan |
 | :--- | :--- | :--- | :--- |
-| `log_id` | `bigserial` | **PK** | Identifikator unik log |
-| `session_id` | `bigint` | **FK** | Referensi ke `teleoperation_sessions.session_id` |
-| `active_node_id` | `smallint` | **FK** | Referensi ke `esp32_nodes.node_id` |
-| `command_seq` | `bigint` | - | Nomor urut perintah |
-| `input_source` | `varchar` | - | Sumber input kontrol |
-| `raw_input` | `jsonb` | - | Data input mentah dalam format JSON |
-| `mapped_command` | `varchar` | - | Perintah yang telah dipetakan |
-| `target_pwm` | `smallint` | - | Nilai target PWM |
-| `recorded_at` | `timestamp` | - | Waktu pencatatan data |
+| `log_id` | `bigserial` | PK | Identifikator log |
+| `session_id` | `bigint` | FK → `operation_sessions`, ON DELETE CASCADE | Sesi terkait |
+| `battery_voltage_v` | `numeric(5,2)` | NOT NULL | Tegangan aki (nominal 12 V) |
+| `current_draw_a` | `numeric(6,2)` | NOT NULL | Arus total (A) |
+| `power_usage_w` | `numeric(7,2)` | NOT NULL | Daya (W) |
+| `energy_consumed_wh` | `numeric(8,3)` | - | Akumulasi energi (Wh) |
+| `estimated_soc_pct` | `numeric(5,2)` | - | Estimasi sisa kapasitas (%) |
+| `recorded_at` | `timestamp` | NOT NULL default WIB | Waktu sampel |
 
----
+## 5. `motor_status_logs` — log status motor
 
-### 5. `motor_status_logs`
-Mencatat status dan performa motor rover selama sesi berlangsung.
+Diisi otomatis dari pesan `r<rpm>` ESP32, maksimal 1 baris per detik.
+`applied_pwm` diturunkan dari RPM (`rpm / 20`), bukan sensor RPM asli.
 
-| Kolom | Tipe Data | Constraint | Keterangan |
+| Kolom | Tipe | Constraint | Keterangan |
 | :--- | :--- | :--- | :--- |
-| `log_id` | `bigserial` | **PK** | Identifikator unik log |
-| `session_id` | `bigint` | **FK** | Referensi ke `teleoperation_sessions.session_id` |
-| `active_node_id` | `smallint` | **FK** | Referensi ke `esp32_nodes.node_id` |
-| `motor_channel` | `varchar` | - | Kanal motor |
-| `motor_state` | `varchar` | - | Status motor |
-| `rotation_direction` | `varchar` | - | Arah putaran motor |
-| `applied_pwm` | `smallint` | - | Nilai PWM yang diterapkan |
-| `actual_rpm` | `numeric` | - | Kecepatan putaran aktual (RPM) |
-| `motor_current_*` | `numeric` | - | Arus motor *(nama kolom terpotong)* |
-| `recorded_at` | `timestamp` | - | Waktu pencatatan data |
+| `log_id` | `bigserial` | PK | Identifikator log |
+| `session_id` | `bigint` | FK → `operation_sessions`, ON DELETE CASCADE | Sesi terkait |
+| `motor_channel` | `varchar(30)` | NOT NULL | Saat ini `MAIN_DRIVE` |
+| `motor_state` | `varchar(20)` | NOT NULL | `RUNNING` atau `IDLE` |
+| `rotation_direction` | `varchar(15)` | NOT NULL | `FORWARD`, `REVERSE`, `STOP` |
+| `applied_pwm` | `smallint` | NOT NULL | PWM aktual 0–150 |
+| `actual_rpm` | `numeric(7,2)` | - | Nilai `r<rpm>` dari ESP32 |
+| `motor_current_a` | `numeric(6,2)` | - | Saat ini `NULL` |
+| `recorded_at` | `timestamp` | NOT NULL default WIB | Waktu sampel |
 
----
+## 6. `esp32_nodes` — master 5 node ESP32-C3 Mini
 
-### 6. `network_latency_logs`
-Mencatat metrik kualitas jaringan dan latensi komunikasi.
+Tidak diubah backend; berisi seed dari `docs/query_supabase.sql`.
 
-| Kolom | Tipe Data | Constraint | Keterangan |
+| Kolom | Tipe | Constraint | Keterangan |
 | :--- | :--- | :--- | :--- |
-| `log_id` | `bigserial` | **PK** | Identifikator unik log |
-| `session_id` | `bigint` | **FK** | Referensi ke `teleoperation_sessions.session_id` |
-| `active_node_id` | `smallint` | **FK** | Referensi ke `esp32_nodes.node_id` |
-| `source_adapter` | `varchar` | - | Adapter jaringan sumber |
-| `target_adapter` | `varchar` | - | Adapter jaringan tujuan |
-| `hop_count` | `smallint` | - | Jumlah hop jaringan |
-| `latency_rtt_ms` | `numeric` | - | Latensi *Round-Trip Time* (ms) |
-| `packet_loss_pct` | `numeric` | - | Persentase kehilangan paket (%) |
-| `throughput_kbps` | `numeric` | - | *Throughput* jaringan (kbps) |
-| `link_quality_status` | `varchar` | - | Status kualitas koneksi |
-| `recorded_at` | `timestamp` | - | Waktu pencatatan data |
+| `node_id` | `smallint` | PK | 1–5 |
+| `node_code` | `varchar(20)` | UNIQUE NOT NULL | `NODE-1` … `NODE-5` |
+| `hardware_type` | `varchar(50)` | NOT NULL default `ESP32-C3 Mini` | Tipe perangkat |
+| `mac_address` | `varchar(17)` | UNIQUE NOT NULL | `00:00:00:00:00:01` … `05` |
+| `campus_location` | `varchar(120)` | NOT NULL | Lokasi kampus tiap node |
+| `is_active` | `boolean` | NOT NULL default `TRUE` | Status aktif |
 
----
+## 7. `rover_node_connections` — log koneksi/handover node
 
-### 7. `rover_node_connections`
-Mencatat riwayat koneksi dan proses *handover* rover antar node ESP32.
+Diisi lewat `POST /rover/telemetry/node-connection`. Saat `is_current_node`
+bernilai `true`, baris node aktif sebelumnya pada sesi yang sama otomatis
+diubah menjadi `DISCONNECTED` dengan `disconnected_at` terisi.
 
-| Kolom | Tipe Data | Constraint | Keterangan |
+| Kolom | Tipe | Constraint | Keterangan |
 | :--- | :--- | :--- | :--- |
-| `connection_id` | `bigserial` | **PK** | Identifikator unik koneksi |
-| `session_id` | `bigint` | **FK** | Referensi ke `teleoperation_sessions.session_id` |
-| `connected_node_id` | `smallint` | **FK** | Referensi ke `esp32_nodes.node_id` (node terhubung) |
-| `previous_node_id` | `smallint` | **FK** | Referensi ke `esp32_nodes.node_id` (node sebelumnya) |
-| `rssi_dbm` | `smallint` | - | Kekuatan sinyal RSSI (dBm) |
-| `handover_latency_ms` | `numeric` | - | Latensi saat perpindahan node (ms) |
-| `control_interrupted` | `boolean` | - | Status apakah kontrol sempat terputus |
-| `video_interrupted` | `boolean` | - | Status apakah video sempat terputus |
-| `connection_status` | `varchar` | - | Status koneksi saat ini |
-| `is_current_node` | `boolean` | - | Menandakan apakah node ini sedang aktif digunakan |
-| `connected_at` | `timestamptz` | - | Waktu mulai terhubung |
-| `disconnected_at` | `timestamptz` | - | Waktu terputus |
+| `connection_id` | `bigserial` | PK | Identifikator koneksi |
+| `session_id` | `bigint` | FK → `operation_sessions`, ON DELETE CASCADE | Sesi terkait |
+| `connected_node_id` | `smallint` | FK → `esp32_nodes` | Node yang terhubung |
+| `previous_node_id` | `smallint` | FK → `esp32_nodes` | Node sebelumnya, `NULL` jika pertama |
+| `rssi_dbm` | `smallint` | NOT NULL | Kekuatan sinyal (dBm) |
+| `handover_latency_ms` | `numeric(7,2)` | - | Durasi handover (ms) |
+| `connection_status` | `varchar(20)` | NOT NULL default `CONNECTED` | `CONNECTED`, `HANDOVER`, `DISCONNECTED` |
+| `is_current_node` | `boolean` | NOT NULL default `TRUE` | Penanda node aktif saat ini |
+| `connected_at` | `timestamp` | NOT NULL default WIB | Waktu mulai terhubung |
+| `disconnected_at` | `timestamp` | - | Waktu terputus |
 
----
+## Relasi
 
-## Ringkasan Relasi (Cardinality)
+- `operation_sessions` (1) → (N) `control_input_logs`, `network_latency_logs`,
+  `power_usage_logs`, `motor_status_logs`, `rover_node_connections` via
+  `session_id` (hapus sesi ikut menghapus log anak karena `ON DELETE CASCADE`).
+- `esp32_nodes` (1) → (N) `rover_node_connections` via `connected_node_id` dan
+  `previous_node_id`.
 
-1. **`teleoperation_sessions` (1) → (N) `power_usage_logs`** via `session_id`
-2. **`teleoperation_sessions` (1) → (N) `control_input_logs`** via `session_id`
-3. **`teleoperation_sessions` (1) → (N) `motor_status_logs`** via `session_id`
-4. **`teleoperation_sessions` (1) → (N) `network_latency_logs`** via `session_id`
-5. **`teleoperation_sessions` (1) → (N) `rover_node_connections`** via `session_id`
-6. **`esp32_nodes` (1) → (N) `control_input_logs`** via `active_node_id`
-7. **`esp32_nodes` (1) → (N) `motor_status_logs`** via `active_node_id`
-8. **`esp32_nodes` (1) → (N) `network_latency_logs`** via `active_node_id`
-9. **`esp32_nodes` (1) → (N) `rover_node_connections`** via `connected_node_id` dan `previous_node_id`
+## Catatan
 
-> **Catatan:** Beberapa nama kolom pada gambar terpotong di bagian kanan (seperti `energy_consumed_*` dan `motor_current_*`), serta tipe data `timestamp` vs `timestamptz` disalin sesuai yang terlihat pada diagram. Silakan disesuaikan jika ada penamaan spesifik.
+- Tabel lama (`teleoperation_sessions`) dan tabel `rover_logs` tidak dipakai
+  backend; `rover_logs` dibiarkan apa adanya di Supabase.
+- Untuk reset data uji tanpa migrasi, jalankan `TRUNCATE ... RESTART IDENTITY
+  CASCADE` di README (menyisakan 5 `esp32_nodes`).

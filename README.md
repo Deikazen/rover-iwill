@@ -107,6 +107,20 @@ lama terlebih dahulu sehingga bersifat destruktif; migrasi dibatalkan otomatis
 jika ada tabel log yang masih berisi data (kecuali `esp32_nodes`). Gunakan
 `python migration.py --force` hanya jika data lama memang boleh dihapus.
 
+Untuk mengosongkan data uji tanpa menjalankan migrasi (menyisakan 5 node
+`esp32_nodes`), jalankan di Supabase SQL Editor saat backend tidak terhubung:
+
+```sql
+TRUNCATE TABLE
+  control_input_logs,
+  motor_status_logs,
+  network_latency_logs,
+  power_usage_logs,
+  rover_node_connections,
+  operation_sessions
+RESTART IDENTITY CASCADE;
+```
+
 ## Menjalankan Frontend
 
 ```powershell
@@ -156,6 +170,10 @@ Pastikan browser, backend, dan ESP32 dapat saling menjangkau melalui jaringan.
 | `POST` | `/rover/telemetry/power` | Menyimpan log konsumsi daya untuk sesi aktif |
 | `POST` | `/rover/telemetry/node-connection` | Menyimpan log koneksi/handover node ESP32 untuk sesi aktif |
 | `WebSocket` | `/rover/ws` | Kanal dashboard dan status real-time |
+
+Endpoint `/items` dan unggah gambar ke Supabase Storage sudah dihapus. Endpoint
+telemetri mengembalikan `409` jika belum ada sesi aktif; `node-connection`
+mengembalikan `404` jika `connected_node_id` tidak ada di `esp32_nodes`.
 
 Contoh:
 
@@ -222,10 +240,56 @@ python virtual_esp32.py            # ws://127.0.0.1:81
 ```
 
 Jika port 81 bentrok, jalankan `python virtual_esp32.py --port 8765` (opsi
-`--verbose` mencetak perintah yang diterima). Di dashboard isi **IP ESP32**
+`--verbose` mencetak perintah yang diterima, `--host 0.0.0.0` untuk listen di
+semua interface; default `127.0.0.1`). Di dashboard isi **IP ESP32**
 `127.0.0.1` dan port sesuai. Data uji tercatat ke Supabase seperti biasa; untuk
 membersihkannya hapus baris `operation_sessions` terkait (log anak ikut terhapus
-karena `ON DELETE CASCADE`).
+karena `ON DELETE CASCADE`) atau jalankan `TRUNCATE` di bagian migrasi.
+
+### Alur Pengujian Cepat (Tanpa Hardware)
+
+1. Terminal 1 — simulator ESP32:
+   ```powershell
+   cd backend
+   .\venv\Scripts\Activate.ps1
+   python virtual_esp32.py
+   ```
+2. Terminal 2 — backend:
+   ```powershell
+   cd backend
+   .\venv\Scripts\Activate.ps1
+   python main.py
+   ```
+3. Terminal 3 (opsional, untuk UI) — frontend:
+   ```powershell
+   cd frontend
+   npm run dev
+   ```
+   Buka `http://localhost:3001/dashboard`, isi Backend URL
+   `http://127.0.0.1:8000`, IP ESP32 `127.0.0.1`, port `81`.
+4. Uji lewat REST (tanpa frontend), biarkan koneksi hidup minimal 10 detik agar
+   ping QoS pertama dan beberapa sampel motor tercatat:
+   ```powershell
+   $b = "http://127.0.0.1:8000"
+   Invoke-RestMethod -Method Post -Uri "$b/rover/connect" -ContentType "application/json" -Body '{"ip":"127.0.0.1","port":81}'
+   Invoke-RestMethod -Method Post -Uri "$b/rover/command" -ContentType "application/json" -Body '{"command":"F100","input_source":"KEYBOARD"}'
+   Start-Sleep 10
+   Invoke-RestMethod -Method Post -Uri "$b/rover/command" -ContentType "application/json" -Body '{"command":"x"}'
+   Invoke-RestMethod "$b/rover/status"
+   Invoke-RestMethod -Method Post -Uri "$b/rover/disconnect"
+   ```
+5. Verifikasi di Supabase SQL Editor:
+   ```sql
+   SELECT * FROM operation_sessions ORDER BY session_id DESC LIMIT 1;
+   SELECT * FROM control_input_logs ORDER BY log_id DESC LIMIT 10;
+   SELECT * FROM motor_status_logs ORDER BY log_id DESC LIMIT 10;
+   SELECT * FROM network_latency_logs ORDER BY log_id DESC LIMIT 10;
+   ```
+   Yang diharapkan: sesi `ACTIVE` saat connect lalu `COMPLETED` + `ended_at`
+   setelah disconnect; `control_input_logs` mencatat `FORWARD` dan
+   `EMERGENCY_STOP` (heartbeat `h` tidak dicatat); `motor_status_logs` ~1 baris
+   per detik dengan `actual_rpm` 2000 untuk PWM 100; `network_latency_logs` ~1
+   baris per 5 detik.
 
 ## Video UDP Receiver (Opsional)
 

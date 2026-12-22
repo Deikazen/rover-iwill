@@ -5,7 +5,7 @@ ROVER IWILL is an ESP32 rover ground-control station split into two independent 
 - `backend/` — FastAPI + SQLAlchemy + Supabase Postgres (Python).
 - `frontend/` — Next.js 15 App Router, React 19, Tailwind CSS v4, TypeScript.
 
-Root `README.md` is the real setup/API reference (written in Indonesian). `frontend/README.md` is leftover Cruip template docs, not project docs.
+Root `README.md` is the real setup/API reference (written in Indonesian). `frontend/README.md` documents the frontend commands only.
 
 ## Commands
 
@@ -44,7 +44,9 @@ npm run build
 ## Architecture notes
 
 - `backend/app/services/rover_service.py` is a module-level singleton owning the only backend→ESP32 WebSocket (`ws://<ip>:81`). Browser pages attach to `/rover/ws` and receive `{type:"status",data:...}` broadcasts. Do not introduce per-request ESP32 connections.
-- `backend/app/services/telemetry_service.py` persists telemetry to Supabase through a background queue/thread (sync psycopg2 must not block the async loops). Session lifecycle: `rover_service.connect()` starts an `operation_sessions` row, `disconnect()` closes it `COMPLETED`/`ABORTED`; `send_command()` logs `control_input_logs`, `r<rpm>` telemetry logs `motor_status_logs` (max 1/s), and a 5 s WebSocket ping loop logs `network_latency_logs`. `power_usage_logs` and `rover_node_connections` only come from their REST endpoints. Schema source: `docs/query_supabase.sql`; `docs/dokumentasi_skema_database.md` is stale.
+- `backend/app/services/telemetry_service.py` persists telemetry to Supabase through a background queue/thread (sync psycopg2 must not block the async loops). Session lifecycle: `rover_service.connect()` starts an `operation_sessions` row, `disconnect()` closes it `COMPLETED`/`ABORTED`; `send_command()` logs `control_input_logs`, `r<rpm>` telemetry logs `motor_status_logs` (max 1/s), and a 5 s WebSocket ping loop logs `network_latency_logs`. `power_usage_logs` and `rover_node_connections` only come from their REST endpoints. Schema source: `docs/query_supabase.sql`; `docs/dokumentasi_skema_database.md` summarizes it.
+- Timestamps are naive WIB (UTC+7): schema uses `TIMESTAMP` with default `(NOW() AT TIME ZONE 'Asia/Jakarta')`; Python writes use `_now_wib()` (UTC + 7, no tzinfo). The Supabase transaction pooler (port 6543) forces session timezone UTC, so do not switch back to `TIMESTAMPTZ` or rely on DB session timezone.
+- `backend/virtual_esp32.py` is a standalone firmware simulator (`websockets` server, default `127.0.0.1:81`, `--host/--port/--verbose`) used to test without hardware; it is not imported by the bridge.
 - Telemetry tables are `operation_sessions`, `control_input_logs`, `network_latency_logs`, `power_usage_logs`, `motor_status_logs`, `esp32_nodes`, `rover_node_connections`. The old `items` table/CRUD and Supabase Storage upload code were removed.
 - The backend sends `h` heartbeat every ~800 ms while idle; the ESP32 failsafe is ~2 s. Command protocol: `w/s/a/d`, `L/R` pulse steer, `c` center, `F<speed>[a|d]` / `B<speed>`, `v<speed>` (PWM 0–150), `x` stop. `rover_service.send_command` mirrors commands into `current_action`; update its parsing when changing the protocol.
 - `python main.py` uses `reload=True`: any backend edit restarts the process and drops the ESP32 connection (reconnect from the dashboard).
