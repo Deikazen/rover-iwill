@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import PageIllustration from "@/components/page-illustration";
 
-const RASPBERRY_PI_IP = "10.42.0.1"; // Ubah sesuai IP Pi Anda
+const RASPBERRY_PI_IP = "192.168.20.2"; // Ubah sesuai IP Pi Anda
 const VIDEO_STREAM_URL = `http://${RASPBERRY_PI_IP}:5000/video1`;
 const VIDEO_STREAM_URL2 = `http://${RASPBERRY_PI_IP}:5000/video2`;
 
@@ -708,7 +708,6 @@ export default function DashboardContent() {
 
             {/* Metrics Pills: TIME */}
             <div className="flex flex-wrap items-center gap-3 sm:gap-6 text-xs font-mono">
-
               <div className="flex items-center gap-2 rounded-xl border border-gray-200 dark:border-slate-800 bg-white/50 dark:bg-slate-900/50 px-3 py-1.5 shadow-2xs">
                 <span className={textSubClass}>TIME</span>
                 <span className="font-bold text-slate-200 dark:text-white font-mono">
