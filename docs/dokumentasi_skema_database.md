@@ -1,5 +1,7 @@
 # Dokumentasi Skema Database Teleoperasi Rover
 
+> **Catatan:** Dokumen ini menjelaskan skema lama (`teleoperation_sessions`). Skema aktif yang dipakai backend ada di `docs/query_supabase.sql`.
+
 Dokumen ini berisi definisi struktur tabel dan relasi basis data berdasarkan diagram ERD untuk sistem teleoperasi rover berbasis ESP32.
 
 ---

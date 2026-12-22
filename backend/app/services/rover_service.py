@@ -1,9 +1,12 @@
 import asyncio
 import time
 import logging
+from collections import deque
 from typing import Optional, Set, Dict, Any
 import websockets
 from websockets.exceptions import ConnectionClosed
+
+from app.services.telemetry_service import telemetry_service
 
 logger = logging.getLogger("rover_service")
 logger.setLevel(logging.INFO)
@@ -26,10 +29,12 @@ class RoverService:
         
         self.last_msg_sent_time: float = 0.0
         self.last_telemetry_time: float = 0.0
+        self._last_motor_log_at: float = 0.0
         
         # Async tasks
         self._receive_task: Optional[asyncio.Task] = None
         self._heartbeat_task: Optional[asyncio.Task] = None
+        self._qos_task: Optional[asyncio.Task] = None
         
         # Connected web clients (Frontend WebSockets)
         self._client_websockets: Set[Any] = set()
@@ -111,13 +116,18 @@ class RoverService:
             self.connecting = False
             self.error = None
             self.last_msg_sent_time = time.time()
+
+            # Mulai sesi telemetri Supabase (no-op kalau database gagal)
+            self._last_motor_log_at = 0.0
+            await asyncio.to_thread(telemetry_service.start_session)
             
             # Start background tasks
             self._receive_task = asyncio.create_task(self._receive_loop())
             self._heartbeat_task = asyncio.create_task(self._heartbeat_loop())
-            
+            self._qos_task = asyncio.create_task(self._qos_loop())
+
             # Send initial stop command to align states
-            await self.send_command("x")
+            await self.send_command("x", internal=True)
             
             await self.broadcast_status()
             logger.info(f"Connected successfully to ESP32 at {uri}")
@@ -132,6 +142,15 @@ class RoverService:
             return {"success": False, "message": f"Gagal terhubung ke ESP32 ({uri}): {str(e)}", "status": self.get_status()}
 
     async def disconnect(self) -> Dict[str, Any]:
+        # Hentikan background task dulu supaya penutupan WS tidak tercatat sebagai ABORTED
+        self.connected = False
+        for task in (self._receive_task, self._heartbeat_task, self._qos_task):
+            if task and not task.done():
+                task.cancel()
+        self._receive_task = None
+        self._heartbeat_task = None
+        self._qos_task = None
+
         if self.ws:
             try:
                 # Stop motor before closing
@@ -145,23 +164,18 @@ class RoverService:
                 pass
                 
         self.ws = None
-        self.connected = False
         self.connecting = False
         self.current_action = "STOP"
         self.target_speed = 0
-        
-        if self._receive_task and not self._receive_task.done():
-            self._receive_task.cancel()
-        if self._heartbeat_task and not self._heartbeat_task.done():
-            self._heartbeat_task.cancel()
-            
-        self._receive_task = None
-        self._heartbeat_task = None
+
+        telemetry_service.end_session("COMPLETED")
         
         await self.broadcast_status()
         return {"success": True, "message": "Terputus dari ESP32", "status": self.get_status()}
 
-    async def send_command(self, cmd: str) -> Dict[str, Any]:
+    async def send_command(
+        self, cmd: str, input_source: str = "DASHBOARD", internal: bool = False
+    ) -> Dict[str, Any]:
         if not self.connected or not self.ws:
             return {"success": False, "message": "ESP32 belum terhubung", "status": self.get_status()}
             
@@ -220,18 +234,51 @@ class RoverService:
                 # Heartbeat command, don't change action
                 pass
 
+            if not internal and char_cmd != 'h':
+                target_pwm = self.speed_bts if char_cmd == 'v' else self.target_speed
+                telemetry_service.log_control(
+                    input_source=input_source,
+                    raw_input={"command": cmd},
+                    mapped_command=self._map_control(cmd),
+                    target_pwm=target_pwm,
+                )
+
             await self.broadcast_status()
             return {"success": True, "command": cmd, "status": self.get_status()}
             
         except ConnectionClosed:
             self.connected = False
             self.error = "Koneksi ke ESP32 terputus"
+            telemetry_service.end_session("ABORTED")
             await self.broadcast_status()
             return {"success": False, "message": "Koneksi ke ESP32 terputus", "status": self.get_status()}
         except Exception as e:
             self.error = str(e)
             await self.broadcast_status()
             return {"success": False, "message": f"Gagal mengirim perintah: {str(e)}", "status": self.get_status()}
+
+    @staticmethod
+    def _map_control(cmd: str) -> str:
+        char_cmd = cmd[0] if cmd else ""
+        if char_cmd in ("F", "B"):
+            mapped = "FORWARD" if char_cmd == "F" else "BACKWARD"
+            if "a" in cmd[1:]:
+                mapped += "_LEFT"
+            elif "d" in cmd[1:]:
+                mapped += "_RIGHT"
+            return mapped
+        return {
+            "w": "FORWARD",
+            "s": "BACKWARD",
+            "a": "LEFT",
+            "d": "RIGHT",
+            "L": "PULSE_LEFT",
+            "R": "PULSE_RIGHT",
+            "c": "CENTER_STEER",
+            "x": "EMERGENCY_STOP",
+            "X": "EMERGENCY_STOP",
+            "v": "SPEED_SET",
+        }.get(char_cmd, "UNKNOWN")
 
     async def _receive_loop(self):
         try:
@@ -246,6 +293,7 @@ class RoverService:
                     if rpm_str.lstrip('-').isdigit():
                         self.rpm = int(rpm_str)
                         self.last_telemetry_time = time.time()
+                        self._log_motor_sample()
                         await self.broadcast_status()
                 else:
                     logger.info(f"Received message from ESP32: {msg}")
@@ -255,12 +303,68 @@ class RoverService:
             logger.warning("ESP32 WebSocket connection closed")
             self.connected = False
             self.error = "ESP32 disconnected"
+            telemetry_service.end_session("ABORTED")
             await self.broadcast_status()
         except Exception as e:
             logger.error(f"Error in receive loop: {e}")
             self.connected = False
             self.error = str(e)
+            telemetry_service.end_session("ABORTED")
             await self.broadcast_status()
+
+    def _log_motor_sample(self):
+        """Catat status motor maksimal sekali per detik (ESP32 kirim RPM tiap 200 ms)."""
+        now = time.time()
+        if now - self._last_motor_log_at < 1.0:
+            return
+        self._last_motor_log_at = now
+
+        applied_pwm = min(150, max(0, int(round(self.rpm / 20))))
+        if applied_pwm > 0:
+            motor_state = "RUNNING"
+            rotation = "FORWARD" if self.driving_forward else "REVERSE"
+        else:
+            motor_state = "IDLE"
+            rotation = "STOP"
+
+        telemetry_service.log_motor(
+            motor_channel="MAIN_DRIVE",
+            motor_state=motor_state,
+            rotation_direction=rotation,
+            applied_pwm=applied_pwm,
+            actual_rpm=self.rpm,
+        )
+
+    async def _qos_loop(self):
+        """Ukur RTT ping WebSocket ke ESP32 tiap 5 detik dan simpan ke network_latency_logs."""
+        samples: deque = deque(maxlen=12)
+        while self.connected and self.ws:
+            await asyncio.sleep(5)
+            if not self.connected or not self.ws:
+                break
+
+            start = time.perf_counter()
+            try:
+                pong_waiter = await self.ws.ping()
+                await asyncio.wait_for(pong_waiter, timeout=3.0)
+                rtt_ms = (time.perf_counter() - start) * 1000
+                samples.append(True)
+                status = "OPTIMAL" if rtt_ms < 100 else "DEGRADED"
+            except (asyncio.TimeoutError, ConnectionClosed):
+                rtt_ms = 3000.0
+                samples.append(False)
+                status = "TIMEOUT"
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                break
+
+            loss_pct = (samples.count(False) / len(samples)) * 100 if samples else 0
+            telemetry_service.log_latency(
+                latency_rtt_ms=rtt_ms,
+                packet_loss_pct=loss_pct,
+                link_quality_status=status,
+            )
 
     async def _heartbeat_loop(self):
         """

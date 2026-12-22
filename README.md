@@ -5,8 +5,7 @@ mengendalikan rover berbasis ESP32. Proyek ini terdiri dari:
 
 - **Frontend**: Next.js, React, TypeScript, dan Tailwind CSS.
 - **Backend**: FastAPI dan Python.
-- **Database**: PostgreSQL melalui Supabase untuk data rover/item.
-- **Storage**: Supabase Storage untuk gambar.
+- **Database**: PostgreSQL melalui Supabase untuk sesi dan log telemetri rover.
 - **Komunikasi rover**: WebSocket antara backend atau frontend dan ESP32.
 - **Video receiver**: program UDP opsional untuk menerima frame kamera dari
   Raspberry Pi.
@@ -20,8 +19,9 @@ mengendalikan rover berbasis ESP32. Proyek ini terdiri dari:
 - Konfigurasi alamat backend dan alamat ESP32 dari dashboard.
 - Halaman pro telemetry untuk input keyboard atau Logitech G29 yang terhubung
   langsung ke WebSocket ESP32.
-- CRUD data rover pada endpoint `/items`.
-- Upload gambar ke Supabase Storage.
+- Pencatatan otomatis sesi operasi, log input kendali, status motor, dan latensi
+  koneksi ESP32 ke Supabase selama dashboard terhubung.
+- Endpoint untuk mengirim log konsumsi daya dan koneksi/handover node ESP32.
 - Penerimaan video UDP melalui `backend/app/services/receiver.py`.
 
 ## Arsitektur
@@ -32,8 +32,7 @@ Browser
   ├─ Dashboard ── HTTP/WebSocket ── FastAPI ── WebSocket ── ESP32
   └─ Pro Telemetry ─────────────────────────── WebSocket ── ESP32
 
-FastAPI ── SQLAlchemy ── Supabase PostgreSQL
-FastAPI ── REST API ──── Supabase Storage
+FastAPI ── SQLAlchemy ── Supabase PostgreSQL (telemetri)
 Raspberry Pi ── UDP video ── receiver.py ── OpenCV window
 ```
 
@@ -47,12 +46,12 @@ WebSocket langsung ke ESP32 pada port `81`.
 .
 ├── backend/
 │   ├── app/
-│   │   ├── api/              # Router item dan rover
+│   │   ├── api/              # Router rover dan endpoint telemetri
 │   │   ├── core/             # Konfigurasi database dan model SQLAlchemy
-│   │   └── services/         # Logika item, rover, storage, dan video
+│   │   └── services/         # Logika rover, telemetri, dan video
 │   ├── main.py               # Entry point FastAPI
-│   ├── migration.py          # Migrasi kolom telemetry
-│   └── seed.py               # Data awal rover
+│   ├── migration.py          # Terapkan skema telemetri dari docs/query_supabase.sql
+│   └── virtual_esp32.py      # Simulator ESP32 untuk uji tanpa hardware
 ├── frontend/
 │   ├── app/                  # Route Next.js App Router
 │   ├── components/           # Dashboard, telemetry, dan komponen UI
@@ -64,7 +63,7 @@ WebSocket langsung ke ESP32 pada port `81`.
 
 - Python 3.10 atau lebih baru.
 - Node.js 20 atau lebih baru.
-- `pnpm` 10.x atau `npm`.
+- `npm` (sudah termasuk dengan Node.js 20 atau lebih baru).
 - PostgreSQL/Supabase.
 - ESP32 yang menjalankan WebSocket server pada port `81` jika ingin menguji
   kendali rover.
@@ -80,10 +79,6 @@ password=<database-password>
 host=<supabase-pooler-host>
 port=6543
 dbname=postgres
-
-SUPABASE_URL=https://<supabase-project-ref>.supabase.co
-SUPABASE_KEY=<supabase-anon-atau-service-role-key>
-SUPABASE_BUCKET=media
 ```
 
 Nama variabel database menggunakan huruf kecil (`user`, `password`, `host`,
@@ -95,8 +90,8 @@ Nama variabel database menggunakan huruf kecil (`user`, `password`, `host`,
 cd backend
 python -m venv venv
 .\venv\Scripts\Activate.ps1
-pip install fastapi uvicorn sqlalchemy psycopg2-binary python-dotenv requests websockets
-python seed.py
+pip install fastapi uvicorn sqlalchemy psycopg2-binary python-dotenv websockets
+python migration.py
 python main.py
 ```
 
@@ -105,22 +100,19 @@ Backend berjalan di `http://127.0.0.1:8000`. Dokumentasi OpenAPI tersedia di:
 - Swagger UI: `http://127.0.0.1:8000/docs`
 - ReDoc: `http://127.0.0.1:8000/redoc`
 
-Jika skema database perlu diperbarui, jalankan:
-
-```powershell
-python migration.py
-```
-
-`seed.py` membuat tabel bila belum ada dan mengisi data contoh rover. Gunakan
-`python seed.py --clear` untuk menghapus data lama sebelum melakukan seeding
-ulang.
+`migration.py` menerapkan skema 7 tabel telemetri dari
+`docs/query_supabase.sql` (sesi operasi, input kendali, latensi jaringan, daya,
+status motor, node ESP32, dan koneksi node). Skrip ini men-drop tabel telemetri
+lama terlebih dahulu sehingga bersifat destruktif; migrasi dibatalkan otomatis
+jika ada tabel log yang masih berisi data (kecuali `esp32_nodes`). Gunakan
+`python migration.py --force` hanya jika data lama memang boleh dihapus.
 
 ## Menjalankan Frontend
 
 ```powershell
 cd frontend
-pnpm install
-pnpm dev
+npm install
+npm run dev
 ```
 
 Frontend berjalan di `http://localhost:3001` karena script `dev` menggunakan
@@ -129,9 +121,9 @@ port `3001`.
 Perintah lain:
 
 ```powershell
-pnpm build
-pnpm start
-pnpm lint
+npm run build
+npm run start
+npm run lint
 ```
 
 Pada halaman dashboard, isi:
@@ -149,13 +141,6 @@ Pastikan browser, backend, dan ESP32 dapat saling menjangkau melalui jaringan.
 | Method | Endpoint | Keterangan |
 | --- | --- | --- |
 | `GET` | `/` | Health check sederhana |
-| `GET` | `/items/` | Mengambil semua item |
-| `GET` | `/items/{id}` | Mengambil satu item |
-| `POST` | `/items/` | Membuat item |
-| `PUT` | `/items/{id}` | Memperbarui item |
-| `DELETE` | `/items/{id}` | Menghapus item |
-| `POST` | `/items/upload-image` | Upload gambar ke Supabase |
-| `POST` | `/items/{id}/upload-image` | Upload dan menyimpan URL gambar ke item |
 
 ### Endpoint rover
 
@@ -168,6 +153,8 @@ Pastikan browser, backend, dan ESP32 dapat saling menjangkau melalui jaringan.
 | `POST` | `/rover/drive` | Mengirim arah, kecepatan, dan steering |
 | `POST` | `/rover/speed` | Mengatur kecepatan default |
 | `POST` | `/rover/emergency-stop` | Mengirim command stop (`x`) |
+| `POST` | `/rover/telemetry/power` | Menyimpan log konsumsi daya untuk sesi aktif |
+| `POST` | `/rover/telemetry/node-connection` | Menyimpan log koneksi/handover node ESP32 untuk sesi aktif |
 | `WebSocket` | `/rover/ws` | Kanal dashboard dan status real-time |
 
 Contoh:
@@ -198,6 +185,48 @@ Command rover yang digunakan antara lain:
 Backend mengirim heartbeat setiap sekitar 800 ms dan menggunakan failsafe
 ESP32 sekitar 2 detik tanpa pesan.
 
+### Alur Telemetri ke Supabase
+
+Saat backend berhasil terhubung ke ESP32, `rover_service` otomatis membuat baris
+baru di `operation_sessions` (status `ACTIVE`), lalu mencatat:
+
+- `control_input_logs` — setiap perintah yang dikirim lewat `send_command()`
+  (heartbeat `h` tidak dicatat). `input_source` dapat diisi lewat body
+  `/rover/command` atau payload JSON `/rover/ws`, default `DASHBOARD`.
+- `motor_status_logs` — sampel RPM dari pesan `r<rpm>` ESP32, maksimal 1 log per
+  detik. `applied_pwm` diturunkan dari RPM (`rpm / 20`), bukan sensor RPM asli.
+- `network_latency_logs` — hasil ping WebSocket ke ESP32 setiap 5 detik
+  (`OPTIMAL` < 100 ms, `DEGRADED` < 300 ms, `TIMEOUT`).
+
+Saat disconnect (atau koneksi ESP32 putus) sesi ditutup (`COMPLETED`/`ABORTED`).
+`power_usage_logs` dan `rover_node_connections` baru terisi jika ada klien
+(sensor/dashboard/Flutter) yang mengirim ke endpoint telemetri terkait. Sesi
+`ACTIVE` yang tertinggal karena backend restart ditandai `ABORTED` saat startup.
+
+Semua kolom waktu (`started_at`, `ended_at`, `recorded_at`, `connected_at`,
+`disconnected_at`) bertipe `TIMESTAMP` (tanpa zona waktu) dan menyimpan jam
+lokal WIB (UTC+7). Default database `(NOW() AT TIME ZONE 'Asia/Jakarta')`;
+backend memakai `_now_wib()` di `telemetry_service.py`. Tampilkan apa adanya di
+SQL Editor (tidak perlu dikonversi zona waktu).
+
+### Simulasi ESP32 Tanpa Hardware
+
+`backend/virtual_esp32.py` meniru firmware ESP32 untuk pengujian: WebSocket
+server pada port 81, protokol perintah yang sama, ramp PWM, pulse steering,
+failsafe 1500 ms, dan broadcast `r<rpm>` tiap 200 ms.
+
+```powershell
+cd backend
+.\venv\Scripts\Activate.ps1
+python virtual_esp32.py            # ws://127.0.0.1:81
+```
+
+Jika port 81 bentrok, jalankan `python virtual_esp32.py --port 8765` (opsi
+`--verbose` mencetak perintah yang diterima). Di dashboard isi **IP ESP32**
+`127.0.0.1` dan port sesuai. Data uji tercatat ke Supabase seperti biasa; untuk
+membersihkannya hapus baris `operation_sessions` terkait (log anak ikut terhapus
+karena `ON DELETE CASCADE`).
+
 ## Video UDP Receiver (Opsional)
 
 `backend/app/services/receiver.py` mendengarkan frame gambar UDP pada
@@ -221,8 +250,8 @@ Sumber video harus mengirim paket gambar yang dapat didekode oleh
   pada bagian setup backend.
 - Halaman signin, signup, dan reset-password tersedia di frontend, tetapi
   implementasi autentikasi backend belum terlihat pada router FastAPI saat ini.
-- Gunakan `SUPABASE_KEY` hanya melalui environment variable dan jangan
-  menuliskannya ke source code atau commit.
+- Penulisan log telemetri berjalan di thread background lewat antrean agar tidak
+  memblokir loop WebSocket/heartbeat.
 
 ## Lisensi
 
