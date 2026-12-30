@@ -7,24 +7,30 @@
 ROVER IWILL adalah aplikasi ground control station (GCS) untuk memantau dan
 mengendalikan rover berbasis ESP32. Proyek ini terdiri dari:
 
-- **Frontend**: Next.js, React, TypeScript, dan Tailwind CSS.
+- **Frontend web**: Next.js, React, TypeScript, dan Tailwind CSS.
+- **Mobile app**: Flutter (`rover_mobile/`) untuk Android/iOS/desktop/web.
 - **Backend**: FastAPI dan Python.
 - **Database**: PostgreSQL melalui Supabase untuk sesi dan log telemetri rover.
 - **Komunikasi rover**: WebSocket antara backend atau frontend dan ESP32.
-- **Video receiver**: program UDP opsional untuk menerima frame kamera dari
-  Raspberry Pi.
+- **Video**: stream MJPEG dari Raspberry Pi (`http://<pi>:5000/video1|video2`)
+  dan program UDP opsional untuk menerima frame kamera.
 
 ## Fitur
 
 - Landing page informasi proyek rover.
 - Dashboard kendali rover dengan tombol maju, mundur, kiri, kanan, pulse
   steering, center steering, pengaturan kecepatan, dan emergency stop.
+- Input keyboard dan Logitech G29 (Gamepad API) terintegrasi di dashboard,
+  termasuk tampilan pedal dan setir secara live.
 - Status koneksi ESP32 dan telemetry RPM secara real-time.
 - Konfigurasi alamat backend dan alamat ESP32 dari dashboard.
-- Halaman pro telemetry untuk input keyboard atau Logitech G29 yang terhubung
-  langsung ke WebSocket ESP32.
+- Dua feed kamera MJPEG Raspberry Pi (depan dan belakang) di dashboard.
+- Halaman telemetry terpisah (`/telemetry`, `/pro-telemetry`) dan
+  `public/telemetry.html` yang terhubung langsung ke WebSocket ESP32.
+- Aplikasi mobile Flutter untuk memantau status, mengendalikan rover lewat
+  backend yang sama, dan melihat kedua feed kamera Raspberry Pi.
 - Pencatatan otomatis sesi operasi, log input kendali, status motor, dan latensi
-  koneksi ESP32 ke Supabase selama dashboard terhubung.
+  koneksi ESP32 ke Supabase selama rover terhubung.
 - Endpoint untuk mengirim log konsumsi daya dan koneksi/handover node ESP32.
 - Penerimaan video UDP melalui `backend/app/services/receiver.py`.
 
@@ -34,15 +40,20 @@ mengendalikan rover berbasis ESP32. Proyek ini terdiri dari:
 Browser
   ├─ Next.js landing page
   ├─ Dashboard ── HTTP/WebSocket ── FastAPI ── WebSocket ── ESP32
-  └─ Pro Telemetry ─────────────────────────── WebSocket ── ESP32
+  └─ Telemetry / Pro Telemetry ───────────────── WebSocket ── ESP32
+
+Flutter mobile app ── HTTP/WebSocket ── FastAPI ── WebSocket ── ESP32
+Flutter mobile app / Browser ── MJPEG HTTP :5000 ── Raspberry Pi
 
 FastAPI ── SQLAlchemy ── Supabase PostgreSQL (telemetri)
 Raspberry Pi ── UDP video ── receiver.py ── OpenCV window
 ```
 
-Dashboard menggunakan backend sebagai perantara untuk koneksi ESP32 dan
-broadcast status ke browser. Halaman **Pro Telemetry** membuat koneksi
-WebSocket langsung ke ESP32 pada port `81`.
+Dashboard web dan aplikasi mobile menggunakan backend sebagai perantara untuk
+koneksi ESP32 dan menerima broadcast status lewat `/rover/ws`. Halaman
+**Telemetry** dan **Pro Telemetry** membuat koneksi WebSocket langsung ke ESP32
+pada port `81`. Backend listen di `0.0.0.0:8000` agar dapat diakses dari HP di
+jaringan lokal yang sama.
 
 ## Struktur Direktori
 
@@ -60,6 +71,14 @@ WebSocket langsung ke ESP32 pada port `81`.
 │   ├── app/                  # Route Next.js App Router
 │   ├── components/           # Dashboard, telemetry, dan komponen UI
 │   └── public/images/        # Asset gambar dan logo
+├── rover_mobile/             # Aplikasi mobile Flutter
+│   └── lib/main.dart         # Dashboard mobile (status, kamera, kendali)
+├── docs/
+│   ├── query_supabase.sql    # Skema database telemetri
+│   ├── dokumentasi_skema_database.md
+│   ├── system_design_document_r_o_v_e_r.md
+│   └── *.drawio.svg          # Diagram sistem dan database
+├── AGENTS.md                 # Catatan arsitektur untuk kontributor/agen
 └── README.md
 ```
 
@@ -71,6 +90,9 @@ WebSocket langsung ke ESP32 pada port `81`.
 - PostgreSQL/Supabase.
 - ESP32 yang menjalankan WebSocket server pada port `81` jika ingin menguji
   kendali rover.
+- Flutter SDK (Dart `^3.14.0`) dan Android Studio/emulator jika ingin menjalankan
+  aplikasi mobile.
+- Raspberry Pi dengan stream MJPEG pada port `5000` jika ingin melihat kamera.
 - OpenCV dan sumber video UDP jika ingin menjalankan video receiver.
 
 ## Konfigurasi Backend
@@ -99,10 +121,16 @@ python migration.py
 python main.py
 ```
 
-Backend berjalan di `http://127.0.0.1:8000`. Dokumentasi OpenAPI tersedia di:
+Backend listen di `0.0.0.0:8000` (dapat diakses dari localhost maupun HP di
+jaringan lokal) dan memakai `reload=True`, sehingga setiap perubahan file
+backend me-restart proses dan memutus koneksi ESP32 yang sedang aktif.
+Dokumentasi OpenAPI tersedia di:
 
 - Swagger UI: `http://127.0.0.1:8000/docs`
 - ReDoc: `http://127.0.0.1:8000/redoc`
+
+Jika Windows Firewall menampilkan dialog saat backend pertama kali dijalankan,
+izinkan Python pada jaringan Private agar aplikasi mobile dapat terhubung.
 
 `migration.py` menerapkan skema 7 tabel telemetri dari
 `docs/query_supabase.sql` (sesi operasi, input kendali, latensi jaringan, daya,
@@ -151,6 +179,40 @@ Pada halaman dashboard, isi:
 - **Port ESP32**: `81`
 
 Pastikan browser, backend, dan ESP32 dapat saling menjangkau melalui jaringan.
+
+## Menjalankan Aplikasi Mobile (Flutter)
+
+Aplikasi `rover_mobile/` adalah dashboard mobile yang memakai backend FastAPI
+yang sama. Pastikan backend sudah berjalan lebih dulu.
+
+```powershell
+cd rover_mobile
+flutter pub get
+flutter devices
+flutter run -d <DEVICE_ID_ANDROID>
+```
+
+Device lain juga bisa dipakai: `flutter run -d windows` atau `flutter run -d chrome`.
+
+Di aplikasi, buka ikon pengaturan lalu isi:
+
+- **URL backend**: `http://<IP-komputer>:8000` (jangan `127.0.0.1` dari HP,
+  karena itu menunjuk ke HP sendiri).
+- **IP Raspberry Pi**: alamat Pi untuk feed kamera, misalnya `10.42.0.1`.
+
+Aplikasi melakukan polling `/rover/status` tiap 2 detik, membuka `/rover/ws`
+setelah terhubung, dan mengirim perintah lewat WebSocket (fallback ke HTTP
+`/rover/command`). Tombol hubungkan memanggil `/rover/connect` dengan alamat
+ESP32 default `192.168.1.132:81`. Detail tambahan ada di `rover_mobile/README.md`.
+
+Validasi sebelum commit:
+
+```powershell
+cd rover_mobile
+flutter analyze
+flutter test
+flutter build apk --debug
+```
 
 ## API Backend
 
@@ -320,6 +382,16 @@ Sumber video harus mengirim paket gambar yang dapat didekode oleh
   implementasi autentikasi backend belum terlihat pada router FastAPI saat ini.
 - Penulisan log telemetri berjalan di thread background lewat antrean agar tidak
   memblokir loop WebSocket/heartbeat.
+- Alamat hardware di-hardcode di beberapa tempat: ESP32 `192.168.1.132:81`
+  (backend, dashboard, pro telemetry, dan aplikasi mobile saat tombol connect)
+  serta Raspberry Pi `10.42.0.1` dengan MJPEG `http://<pi>:5000/video1|video2`
+  (dashboard dan mobile). Perbarui semua kemunculan jika alamat berubah.
+- Banyak nilai telemetri di dashboard web (kecepatan tampilan, ping, FPS, radar,
+  baterai, suhu, log) masih simulasi; hanya `connected`, `current_action`,
+  `target_speed`, `speed_bts`, dan `rpm` yang berasal dari backend.
+- `AGENTS.md` berisi ringkasan arsitektur dan catatan gotcha untuk kontributor;
+  `frontend/README.md` dan `rover_mobile/README.md` berisi panduan masing-masing
+  aplikasi.
 
 ## Lisensi
 
